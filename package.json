@@ -11,7 +11,8 @@
     "check": "node tools/check.mjs",
     "qr": "node tools/make-qr.mjs",
     "demo": "node tools/make-demo.mjs",
-    "serve": "node tools/serve.mjs"
+    "serve": "node tools/serve.mjs",
+    "import": "node tools/import.mjs"
   },
   "repository": {
     "type": "git",

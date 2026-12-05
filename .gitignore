@@ -7,6 +7,10 @@ Thumbs.db
 # (на GitHub Pages его публикует workflow .github/workflows/deploy.yml)
 /public/
 
+# архивы и распаковка импорта (медиа попадают в media/, архивы в git не нужны)
+/incoming/
+ar.content.draft.yml
+
 # служебные файлы локальной проверки
 tmp/
 .cache/
