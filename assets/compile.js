@@ -1,6 +1,6 @@
 // Компиляция AR-метки прямо в браузере (без сервера).
 // Тяжёлая часть (tfjs + mind-ar) собрана заранее в /vendor/mindar/compiler.js.
-import { compileTarget } from '/vendor/mindar/compiler.js';
+import { compileTarget } from '../vendor/mindar/compiler.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -35,7 +35,9 @@ async function loadFile(file) {
   state.img = img;
   const idInput = $('#item-id');
   if (!idInput.value) idInput.value = sanitizeId(file.name.replace(/\.[^.]+$/, ''));
-  $('#dropzone').innerHTML = `<strong>${file.name}</strong><div>${img.width}×${img.height} · нажмите, чтобы выбрать другое фото</div>`;
+  const zone = $('#dropzone');
+  zone.querySelector('.dz-title').innerHTML = `<strong>${file.name}</strong>`;
+  zone.querySelector('.dz-sub').textContent = `${img.width}×${img.height} · нажмите, чтобы выбрать другое фото`;
   updateButton();
 }
 

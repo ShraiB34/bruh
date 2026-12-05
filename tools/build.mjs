@@ -315,8 +315,8 @@ ${topbar(depth, 'make')}
 
   <label class="dropzone" id="dropzone" for="photo-input">
     <input type="file" id="photo-input" accept="image/*" hidden>
-    <strong>Выберите фото</strong>
-    <div>или перетащите файл сюда · JPEG/PNG · лучше 800–1600 px</div>
+    <div class="dz-title"><strong>Выберите фото</strong></div>
+    <div class="dz-sub">или перетащите файл сюда · JPEG/PNG · лучше 800–1600 px</div>
   </label>
 
   <div class="field" style="margin-top:16px">

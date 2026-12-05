@@ -285,4 +285,7 @@ function stopAll() {
 
 window.addEventListener('pagehide', stopAll);
 
-start();
+start().catch((err) => {
+  console.error('AR упал', err);
+  showMessage(`<h2>Что-то пошло не так</h2>${fallbackCard(String(err?.message || err))}`);
+});
