@@ -13,7 +13,8 @@
     "demo": "node tools/make-demo.mjs",
     "serve": "node tools/serve.mjs",
     "import": "node tools/import.mjs",
-    "split": "node tools/split-archive.mjs"
+    "split": "node tools/split-archive.mjs",
+    "optimize": "node tools/optimize-video.mjs"
   },
   "repository": {
     "type": "git",
@@ -31,5 +32,8 @@
   },
   "devDependencies": {
     "esbuild": "^0.28.2"
+  },
+  "optionalDependencies": {
+    "@ffmpeg-installer/ffmpeg": "^1.1.0"
   }
 }
