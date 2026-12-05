@@ -30,7 +30,31 @@ export function readCentralDirectory(buffer) {
   if (eocd === -1) throw new Error('это не ZIP-архив (не найден конец каталога)');
 
   const count = buffer.readUInt16LE(eocd + 10);
-  const cdOffset = buffer.readUInt32LE(eocd + 16);
+  let cdOffset = buffer.readUInt32LE(eocd + 16);
+
+  // Многотомный архив (zip -s) после склейки хранит относительное смещение каталога
+  // (от начала тома). Сдвигаем на начало каталога, найденное по сигнатуре.
+  const cdSig = Buffer.alloc(4);
+  cdSig.writeUInt32LE(0x02014b50);
+  if (cdOffset >= buffer.length || buffer.readUInt32LE(cdOffset) !== 0x02014b50) {
+    let found = -1;
+    for (let i = eocd - 4; i >= 0; i--) {
+      if (buffer.readUInt32LE(i) === 0x02014b50) {
+        found = i;
+        break;
+      }
+    }
+    if (found !== -1) {
+      // найдено начало каталога; уточняем по количеству записей, чтобы попасть в первую
+      let start = found;
+      for (let k = 1; k < count; k++) {
+        const prev = buffer.lastIndexOf(cdSig, start - 1);
+        if (prev === -1) break;
+        start = prev;
+      }
+      cdOffset = start;
+    }
+  }
 
   const entries = [];
   let p = cdOffset;
@@ -77,4 +101,31 @@ export function safeRelativePath(name) {
     .split('/')
     .filter((part) => part && part !== '.' && part !== '..')
     .join('/');
+}
+
+/**
+ * Если смещения в каталоге испорчены (битый/недокачанный архив), расставляем их
+ * по порядку реальных локальных заголовков. Порядок записей в каталоге совпадает
+ * с порядком файлов в архиве, поэтому это обычно восстанавливает чтение.
+ * @returns {boolean} удалось ли починить
+ */
+export function repairOffsets(buffer, entries) {
+  const sig = Buffer.alloc(4);
+  sig.writeUInt32LE(0x04034b50);
+  const positions = [];
+  let i = -1;
+  while ((i = buffer.indexOf(sig, i + 1)) !== -1) {
+    positions.push(i);
+    if (positions.length > 200000) break;
+  }
+  if (positions.length < entries.length) return false;
+  // сопоставляем с конца: последний локальный заголовок = последняя запись
+  const useful = positions.slice(positions.length - entries.length);
+  const offsetShift = positions[0] === 0 ? 0 : 0; // выравнивания нет, просто позиции
+  entries.forEach((entry, idx) => {
+    const candidate = useful[idx];
+    if (candidate === undefined) return;
+    if (buffer.readUInt32LE(candidate) === 0x04034b50) entry.offset = candidate + offsetShift;
+  });
+  return entries.every((e) => e.dir || buffer.readUInt32LE(e.offset) === 0x04034b50);
 }

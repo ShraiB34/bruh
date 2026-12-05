@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, ensureDir, exists, humanSize, itemUrl, readConfig } from './lib.mjs';
-import { readCentralDirectory, readEntry, safeRelativePath } from './zip.mjs';
+import { readCentralDirectory, readEntry, safeRelativePath, repairOffsets } from './zip.mjs';
 import { imageSize, videoSize } from './media.mjs';
 
 const INCOMING = path.join(ROOT, 'incoming');
@@ -49,23 +49,75 @@ function listFiles(dir, base = '') {
   return out;
 }
 
+/** Склеивает многотомный архив (archive.z01 + .z02 + … + .zip  или  file.zip.001 + .002 …). */
+function mergeParts(parts, outPath) {
+  const fd = fs.openSync(outPath, 'w');
+  for (const part of parts) fs.writeSync(fd, fs.readFileSync(part));
+  fs.closeSync(fd);
+  return outPath;
+}
+
+function findSplitArchives(dir) {
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  const groups = new Map();
+
+  // вариант 1: archive.z01, archive.z02, …, archive.zip  (zip -s)
+  for (const f of files) {
+    const m = f.match(/^(.*)\.(z\d{2})$/i);
+    if (!m) continue;
+    const base = m[1];
+    if (!groups.has(base)) groups.set(base, []);
+    groups.get(base).push({ file: f, idx: parseInt(m[2].slice(1), 10) });
+  }
+  const result = [];
+  for (const [base, list] of groups) {
+    const last = `${base}.zip`;
+    if (!files.includes(last)) continue;
+    list.sort((a, b) => a.idx - b.idx);
+    result.push({ name: base, parts: [...list.map((x) => path.join(dir, x.file)), path.join(dir, last)] });
+  }
+
+  // вариант 2: file.zip.001, file.zip.002, …  (разбиение на куски)
+  const chunks = new Map();
+  for (const f of files) {
+    const m = f.match(/^(.*)\.zip\.(\d{3})$/i);
+    if (!m) continue;
+    const base = m[1];
+    if (!chunks.has(base)) chunks.set(base, []);
+    chunks.get(base).push({ file: f, idx: parseInt(m[2], 10) });
+  }
+  for (const [base, list] of chunks) {
+    list.sort((a, b) => a.idx - b.idx);
+    result.push({ name: base, parts: list.map((x) => path.join(dir, x.file)) });
+  }
+  return result;
+}
+
 function unpackArchive(zipPath, outDir) {
   const buffer = fs.readFileSync(zipPath);
   const entries = readCentralDirectory(buffer);
+  // смещения могут «съехать» у многотомных/склеенных архивов — пробуем починить
+  const offsetsOk = entries.every((e) => e.dir || buffer.readUInt32LE(e.offset) === 0x04034b50);
+  if (!offsetsOk) repairOffsets(buffer, entries);
   let files = 0;
   let bytes = 0;
+  const failed = [];
   for (const entry of entries) {
     if (entry.dir) continue;
     const rel = safeRelativePath(entry.name);
     if (!rel || SKIP_DIR.test(rel)) continue;
     const dest = path.join(outDir, rel);
     ensureDir(path.dirname(dest));
-    const data = readEntry(buffer, entry);
-    fs.writeFileSync(dest, data);
-    files++;
-    bytes += data.length;
+    try {
+      const data = readEntry(buffer, entry);
+      fs.writeFileSync(dest, data);
+      files++;
+      bytes += data.length;
+    } catch (err) {
+      failed.push(`${rel}: ${err.message}`);
+    }
   }
-  return { files, bytes, entries: entries.length };
+  return { files, bytes, entries: entries.length, failed };
 }
 
 function copyWithUniqueName(src, destDir, baseName) {
@@ -91,13 +143,24 @@ function main() {
     .readdirSync(INCOMING)
     .filter((f) => f.toLowerCase().endsWith('.zip'))
     .map((f) => path.join(INCOMING, f));
-  const zips = arg ? [path.resolve(arg)] : [...incomingZips, ...rootZips];
+  const splits = arg ? [] : [...findSplitArchives(ROOT), ...findSplitArchives(INCOMING)];
+  const splitPartFiles = new Set(splits.flatMap((x) => x.parts.map((p) => path.resolve(p))));
+  const zips = arg ? [path.resolve(arg)] : [...incomingZips, ...rootZips].filter((z) => !splitPartFiles.has(path.resolve(z)));
 
-  if (!zips.length) {
+  if (!zips.length && !splits.length) {
     console.log(
       `\n📥 Положите архив в корень репозитория или в ${path.relative(ROOT, INCOMING)}/ и запустите: npm run import\n`,
     );
     return;
+  }
+
+  // многотомные архивы сначала склеиваем в один файл
+  ensureDir(UNPACK);
+  for (const split of splits) {
+    const merged = path.join(UNPACK, `${slugify(split.name, 'archive')}.zip`);
+    mergeParts(split.parts, merged);
+    console.log(`\n🧩 Склеен многотомный архив ${split.name}: ${split.parts.length} частей → ${humanSize(fs.statSync(merged).size)}`);
+    zips.push(merged);
   }
 
   const found = [];
@@ -112,6 +175,12 @@ function main() {
     try {
       const info = unpackArchive(zip, outDir);
       console.log(`   распаковано файлов: ${info.files} · ${humanSize(info.bytes)}`);
+      if (info.failed.length) {
+        console.log(`   ⚠ не удалось прочитать ${info.failed.length} файл(ов):`);
+        info.failed.slice(0, 5).forEach((f) => console.log(`      · ${f}`));
+        if (info.failed.length > 5) console.log(`      … и ещё ${info.failed.length - 5}`);
+        console.log('      Обычно это признак недокачанного или битого архива — перекачайте и запустите снова.');
+      }
     } catch (err) {
       console.error(`   ✖ ${err.message}`);
       continue;
@@ -149,9 +218,10 @@ function main() {
     }
   }
 
-  const sortBySize = (a, b) => b.size - a.size;
-  photos.sort(sortBySize);
-  videos.sort(sortBySize);
+  const natural = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
+  const byName = (a, b) => natural.compare(path.basename(a.rel), path.basename(b.rel));
+  photos.sort(byName);
+  videos.sort(byName);
 
   console.log('\n🖼  Фото (кандидаты в AR-метки):');
   if (!photos.length) console.log('   — не найдено');
@@ -160,6 +230,38 @@ function main() {
   console.log('\n🎬 Видео:');
   if (!videos.length) console.log('   — не найдено');
   videos.forEach((v, i) => console.log(`   ${i + 1}. ${v.rel} · ${v.width ? `${v.width}×${v.height}` : 'размер ?'} · ${humanSize(v.size)}`));
+
+  const videoBytes = videos.reduce((acc, v) => acc + v.size, 0);
+  if (videos.length) {
+    const PART_LIMIT = 25 * 1024 * 1024;
+    console.log(`\n⚖️  Видео всего: ${humanSize(videoBytes)} (${videos.length} шт.)`);
+
+    const oversized = videos.filter((v) => v.size > 100 * 1024 * 1024);
+    if (oversized.length) {
+      console.log('   ⚠ больше 100 МБ (GitHub такой файл не примет, нужно сжать):');
+      oversized.forEach((v) => console.log(`      · ${v.rel} — ${humanSize(v.size)}`));
+    }
+
+    if (videoBytes > PART_LIMIT) {
+      const parts = Math.ceil(videoBytes / PART_LIMIT);
+      const perPart = Math.ceil(videos.length / parts);
+      console.log(`   Чтобы загрузить это на GitHub, разбейте на ${parts} пачки по ~${perPart} ролика:`);
+      let acc = 0;
+      let n = 1;
+      const bucket = [];
+      for (const v of videos) {
+        bucket.push(v.rel);
+        acc += v.size;
+        if (acc >= PART_LIMIT) {
+          console.log(`   пачка ${n} (${humanSize(acc)}): ${bucket.join(', ')}`);
+          n++;
+          acc = 0;
+          bucket.length = 0;
+        }
+      }
+      if (bucket.length) console.log(`   пачка ${n} (${humanSize(acc)}): ${bucket.join(', ')}`);
+    }
+  }
 
   if (others.length) {
     console.log('\n📄 Прочие файлы (не медиа):');
@@ -171,7 +273,7 @@ function main() {
   const draft = [];
   for (const [idx, photo] of photos.entries()) {
     const baseName = path.basename(photo.rel, path.extname(photo.rel));
-    const idBase = slugify(/[a-zA-Z]{2,}/.test(baseName) ? baseName : '', '') || `item-${idx + 1}`;
+    const idBase = slugify(/[a-zA-Zа-яА-Я]{2,}/.test(baseName) ? baseName : '', '') || `item-${idx + 1}`;
     const id = `${idBase}`.slice(0, 40);
     const photoName = copyWithUniqueName(photo.abs, path.join(ROOT, 'media/photo'), `${id}${path.extname(photo.rel).toLowerCase()}`);
     const video = videos[idx];
@@ -184,7 +286,21 @@ function main() {
     if (poster) {
       posterName = copyWithUniqueName(poster.abs, path.join(ROOT, 'media/poster'), `${id}${path.extname(poster.rel).toLowerCase()}`);
     }
-    draft.push({ id, photo: `media/photo/${photoName}`, video: videoName ? `media/video/${videoName}` : '', poster: posterName ? `media/poster/${posterName}` : '' });
+    draft.push({
+      id,
+      photoId: slugify(path.basename(photoName, path.extname(photoName)), ''),
+      videoId: videoName ? slugify(path.basename(videoName, path.extname(videoName)), '') : '',
+      photo: `media/photo/${photoName}`,
+      video: videoName ? `media/video/${videoName}` : '',
+      videoName,
+      poster: posterName ? `media/poster/${posterName}` : '',
+    });
+  }
+
+  const mismatched = draft.filter((d) => d.videoId && d.photoId !== d.videoId);
+  if (mismatched.length) {
+    console.log(`\n⚠ У ${mismatched.length} карточ(ек) имя фото и видео не совпадает — проверьте пары:`);
+    mismatched.slice(0, 10).forEach((d) => console.log(`   · фото ${path.basename(d.photo)} ↔ видео ${d.videoName}`));
   }
 
   if (draft.length) {
