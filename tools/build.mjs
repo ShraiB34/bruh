@@ -1,0 +1,547 @@
+#!/usr/bin/env node
+// Сборка сайта: генерирует HTML-страницы из ar.content.yml.
+//  node tools/build.mjs             — страницы, QR, AR-метки, копирование файлов
+//  node tools/build.mjs --targets   — только AR-метки (content/targets/*.mind)
+//  node tools/build.mjs --no-targets — всё, кроме меток (быстро, для правки текстов)
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { ROOT, readConfig, itemUrl, ensureDir, copyFile, exists, humanSize, escapeHtml } from './lib.mjs';
+import { imageSize, videoSize } from './media.mjs';
+import { qrSvg } from './qr.mjs';
+import { buildTarget } from './build-target.mjs';
+
+const args = process.argv.slice(2);
+const onlyTargets = args.includes('--targets');
+const noTargets = args.includes('--no-targets');
+
+const { site, items, baseUrl } = readConfig();
+const siteTitle = site.site_title || 'AR-галерея';
+const brand = site.brand || 'AR';
+const accent = site.accent || '#ff6a3d';
+const mode = ['ar', 'page', 'auto'].includes(site.mode) ? site.mode : 'auto';
+const publicDir = path.join(ROOT, 'public');
+
+if (!baseUrl) {
+  console.error('\n✖ В ar.config.yml не задан site.baseUrl — некуда вести QR-коды.\n');
+  process.exit(1);
+}
+
+function hashFile(file) {
+  try {
+    return crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex').slice(0, 10);
+  } catch {
+    return 'dev';
+  }
+}
+
+const ASSET_VERSION = ['assets/ar.css', 'assets/ar-viewer.js', 'assets/app.js', 'assets/compile.js']
+  .map((f) => hashFile(path.join(ROOT, f)))
+  .join('-');
+
+/** Префикс до корня сайта из текущей страницы: '', '../', '../../'. */
+const P = (depth) => (depth > 0 ? '../'.repeat(depth) + '' : '');
+
+function head({ depth = 0, title, description = '', extra = '' }) {
+  const p = P(depth);
+  return `<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d0f12">
+  <title>${escapeHtml(title)}</title>
+  ${description ? `<meta name="description" content="${escapeHtml(description)}">` : ''}
+  <link rel="icon" href="${p}assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="${p}assets/ar.css?v=${ASSET_VERSION}">
+  <style>:root{--accent:${escapeHtml(accent)}}</style>
+  ${extra}
+</head>`;
+}
+
+function topbar(depth, active = '') {
+  const p = P(depth);
+  return `<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="${p || './'}">
+      <span class="brand-mark">${escapeHtml(brand)}</span>
+      <span>${escapeHtml(siteTitle)}<small>AR-контент на GitHub Pages</small></span>
+    </a>
+    <nav class="row" style="gap:8px">
+      <a class="btn btn-ghost" href="${p || '.'}/qr/" ${active === 'qr' ? 'aria-current="page"' : ''}>QR-коды</a>
+      <a class="btn btn-ghost" href="${p || '.'}/make/" ${active === 'make' ? 'aria-current="page"' : ''}>Добавить фото</a>
+    </nav>
+  </div>
+</header>`;
+}
+
+function footer(depth) {
+  const host = baseUrl.replace(/^https?:\/\//, '');
+  return `<footer class="wrap">
+  <span>${escapeHtml(siteTitle)} · <a href="https://github.com/ShraiB34/bruh">репозиторий</a></span>
+  <span class="mono">${escapeHtml(host)}</span>
+</footer>`;
+}
+
+function writeJsonData() {
+  const payload = {
+    site: { title: siteTitle, brand, accent, baseUrl, mode },
+    items: items.map((it) => ({
+      id: it.id,
+      title: it.title,
+      caption: it.caption,
+      photo: it.photo,
+      video: it.video,
+      poster: it.poster,
+      url: itemUrl(baseUrl, it.id),
+      ar: `ar/${it.id}/`,
+      page: `c/${it.id}/`,
+    })),
+  };
+  const js = `// сгенерировано tools/build.mjs — не редактировать вручную\nwindow.AR_DATA = ${JSON.stringify(payload, null, 2)};\n`;
+  fs.writeFileSync(path.join(publicDir, 'data.js'), js);
+  fs.writeFileSync(path.join(publicDir, 'data.json'), JSON.stringify(payload, null, 2));
+}
+
+function indexPage() {
+  const depth = 0;
+  const cards = items
+    .map(
+      (it) => `<article class="card">
+        <a class="card-thumb" href="ar/${it.id}/" style="background-image:url('${escapeHtml(it.poster || it.photo)}')">
+          <span class="tag">AR</span>
+        </a>
+        <div class="card-body">
+          <h3>${escapeHtml(it.title)}</h3>
+          ${it.caption ? `<p>${escapeHtml(it.caption)}</p>` : ''}
+          <div class="card-actions">
+            <a class="btn btn-accent" href="ar/${it.id}/">Открыть AR</a>
+            <a class="btn btn-ghost" href="c/${it.id}/">Видео</a>
+          </div>
+        </div>
+      </article>`,
+    )
+    .join('\n');
+
+  return `${head({ depth, title: siteTitle, description: 'AR-контент: наведите камеру на фото и увидите видео.' })}
+<body>
+${topbar(depth)}
+<main>
+  <section class="wrap hero">
+    <h1>Наведите камеру — фото оживёт</h1>
+    <p>Каждая карточка — это фотография и видео, которое появляется поверх неё в дополненной реальности. Ничего устанавливать не нужно: всё работает в браузере телефона.</p>
+    <div class="hero-actions">
+      <a class="btn btn-accent btn-lg" href="ar/">Запустить камеру</a>
+      <a class="btn btn-lg" href="qr/">QR-коды для печати</a>
+    </div>
+    <div class="steps">
+      <div class="step"><b>1</b><span>Сканируйте QR-код рядом с фотографией</span></div>
+      <div class="step"><b>2</b><span>Наведите камеру на фотографию целиком</span></div>
+      <div class="step"><b>3</b><span>Держите 1–2 секунды — появится видео</span></div>
+    </div>
+  </section>
+
+  <section class="wrap section" id="cards">
+    <div class="section-head">
+      <div>
+        <h2>Карточки</h2>
+        <p>${items.length} шт. · режим <span class="mono">${escapeHtml(mode)}</span></p>
+      </div>
+    </div>
+    <div class="grid">
+      ${cards || '<div class="empty">Пока нет ни одной карточки. Добавьте её в ar.content.yml.</div>'}
+    </div>
+  </section>
+</main>
+${footer(depth)}
+</body>
+</html>
+`;
+}
+
+function arPage(it) {
+  const depth = 2;
+  const p = P(depth);
+  const cfg = {
+    id: it.id,
+    title: it.title,
+    video: `${p}${it.video}`,
+    poster: it.poster ? `${p}${it.poster}` : '',
+    loop: it.loop,
+    muted: it.muted,
+    audio: it.audio,
+    target: `${p}content/targets/${it.id}.mind`,
+    aspect: it.photoAspect || 4 / 3,
+    videoAspect: it.videoAspect || 0,
+    scale: it.scale,
+    presentation: it.presentation || 'flat',
+    offsetY: it.offsetY,
+    filterMinCF: it.filterMinCF,
+    filterBeta: it.filterBeta,
+    warmupTolerance: it.warmupTolerance,
+    missTolerance: it.missTolerance,
+    hasTarget: it.hasTarget !== false,
+  };
+  return `${head({
+    depth,
+    title: `${it.title} — AR`,
+    description: it.caption || 'AR-контент',
+    extra: `<script type="application/json" id="ar-config">${JSON.stringify(cfg).replace(/</g, '\\u003c')}</script>
+  <link rel="modulepreload" href="${p}assets/ar-viewer.js?v=${ASSET_VERSION}">
+  <link rel="modulepreload" href="${p}vendor/mind-ar/dist/mindar-image-three.js">
+  <link rel="modulepreload" href="${p}vendor/three/build/three.module.js">`,
+  })}
+<body class="ar-page">
+  <div id="ar-container"></div>
+
+  <div class="ar-topbar">
+    <a class="icon-btn" href="${p}" aria-label="Назад">←</a>
+    <span class="ar-badge" id="ar-status"><span class="dot"></span><span id="ar-status-text">Ищу фото в кадре</span></span>
+    <a class="icon-btn" id="ar-help-btn" href="#" aria-label="Как навести камеру">?</a>
+  </div>
+
+  <div class="ar-hud">
+    <div class="ar-hud-text">
+      <h1>${escapeHtml(it.title)}</h1>
+      <p id="ar-hint" hidden>Держите фото в кадре · тап — пауза</p>
+    </div>
+    <div class="ar-hud-actions">
+      <button class="icon-btn" id="ar-unmute" type="button" aria-label="Включить звук" hidden>🔇</button>
+    </div>
+  </div>
+
+  <div id="ar-help" class="ar-message">
+    <div class="ar-message-card">
+      <h2>Как навести камеру</h2>
+      <p>Держите телефон вертикально и наведите на это фото целиком — оно должно занимать половину кадра.</p>
+      <img class="ar-ref" src="${p}${it.photo}" alt="Фото-метка">
+      <p class="ar-tip">Свет должен падать на фото спереди, без бликов. Держите телефон неподвижно 1–2 секунды.</p>
+      <button class="btn btn-accent btn-block" id="ar-help-close" type="button">Понятно</button>
+    </div>
+  </div>
+
+  <div id="ar-message" class="ar-message" role="alert"></div>
+  <div id="ar-loading" class="ar-message show"><div class="ar-message-card"><h2>Запускаем камеру</h2><p>Разрешите доступ к камере — это требуется для AR.</p></div></div>
+
+  <script>window.AR_AUTO_REDIRECT = ${mode === 'ar' ? 'false' : 'true'};</script>
+  <script type="module" src="${p}assets/ar-viewer.js?v=${ASSET_VERSION}"></script>
+</body>
+</html>
+`;
+}
+
+function cardPage(it) {
+  const depth = 2;
+  const p = P(depth);
+  return `${head({ depth, title: `${it.title} — видео`, description: it.caption || '' })}
+<body>
+${topbar(depth)}
+<main class="wrap card-page">
+  <div class="card-hero">
+    ${
+      it.video
+        ? `<video src="${p}${it.video}" ${it.poster ? `poster="${p}${it.poster}"` : ''} controls playsinline preload="metadata" ${it.loop ? 'loop' : ''}></video>`
+        : `<img class="hero-photo" src="${p}${it.photo}" alt="${escapeHtml(it.title)}">`
+    }
+    <div class="card-hero-body">
+      <h1>${escapeHtml(it.title)}</h1>
+      <p>${escapeHtml(it.caption)}</p>
+      <div class="row">
+        <a class="btn btn-accent" href="${p}ar/${it.id}/">Смотреть в AR</a>
+        ${it.url ? `<a class="btn" href="${escapeHtml(it.url)}" rel="noopener" target="_blank">Оригинал</a>` : ''}
+        <a class="btn btn-ghost" href="${p}">Все карточки</a>
+      </div>
+    </div>
+  </div>
+</main>
+${footer(depth)}
+</body>
+</html>
+`;
+}
+
+function qrPage() {
+  const depth = 1;
+  const p = P(depth);
+  return `${head({ depth, title: `QR-коды — ${siteTitle}` })}
+<body>
+${topbar(depth, 'qr')}
+<main class="wrap section">
+  <div class="section-head no-print">
+    <div>
+      <h2>QR-коды</h2>
+      <p>Ведёт на <span class="mono">${escapeHtml(baseUrl)}/ar/&lt;id&gt;/</span></p>
+    </div>
+    <button class="btn" onclick="window.print()">Печать</button>
+  </div>
+  <div class="notice no-print" style="margin-bottom:20px">
+    <span>🖨️</span>
+    <span><strong>Совет:</strong> печатайте QR не меньше 30×30 мм, с белым полем вокруг. Файлы также лежат в <span class="mono">public/qr/</span> (SVG для типографии и PNG для быстрой печати).</span>
+  </div>
+  <div class="qr-grid" id="qr-grid"></div>
+</main>
+${footer(depth)}
+<script>window.AR_ROOT = ${JSON.stringify(p)};</script>
+<script src="${p}data.js"></script>
+<script src="${p}assets/app.js"></script>
+<script>window.AR_QR && AR_QR.renderGallery();</script>
+</body>
+</html>
+`;
+}
+
+function makePage() {
+  const depth = 1;
+  const p = P(depth);
+  return `${head({
+    depth,
+    title: `Добавить фото — ${siteTitle}`,
+    extra: `<link rel="modulepreload" href="${p}assets/compile.js?v=${ASSET_VERSION}">`,
+  })}
+<body>
+${topbar(depth, 'make')}
+<main class="wrap section">
+  <div class="section-head">
+    <div>
+      <h2>AR-метка из фото</h2>
+      <p>Сделайте AR-метку прямо в браузере — файл <span class="mono">&lt;id&gt;.mind</span> положите в <span class="mono">content/targets/</span>.</p>
+    </div>
+  </div>
+
+  <div class="notice" style="margin-bottom:18px">
+    <span>ℹ️</span>
+    <span>Скрипт работает локально в вашем браузере, фото никуда не отправляются. Компиляция тяжёлая: на телефоне может занять до минуты.</span>
+  </div>
+
+  <label class="dropzone" id="dropzone" for="photo-input">
+    <input type="file" id="photo-input" accept="image/*" hidden>
+    <strong>Выберите фото</strong>
+    <div>или перетащите файл сюда · JPEG/PNG · лучше 800–1600 px</div>
+  </label>
+
+  <div class="field" style="margin-top:16px">
+    <label for="item-id">id карточки (латиница, цифры, дефис)</label>
+    <input class="input mono" id="item-id" placeholder="например: door-center">
+  </div>
+
+  <button class="btn btn-accent btn-lg" id="compile-btn" disabled>Собрать AR-метку</button>
+  <div class="progress"><i id="compile-progress"></i></div>
+  <div class="compile-list" id="compile-result"></div>
+</main>
+${footer(depth)}
+<script type="module" src="${p}assets/compile.js?v=${ASSET_VERSION}"></script>
+</body>
+</html>
+`;
+}
+
+function arIndexPage() {
+  const depth = 1;
+  const p = P(depth);
+  return `${head({ depth, title: `AR — ${siteTitle}` })}
+<body>
+${topbar(depth)}
+<main class="wrap section">
+  <div class="section-head"><div><h2>Что открыть в AR?</h2><p>Выберите карточку — откроется камера.</p></div></div>
+  <div class="grid">
+    ${
+      items
+        .map(
+          (it) => `<article class="card">
+      <a class="card-thumb" href="${it.id}/" style="background-image:url('${escapeHtml(it.poster || it.photo)}')"><span class="tag">AR</span></a>
+      <div class="card-body"><h3>${escapeHtml(it.title)}</h3><div class="card-actions"><a class="btn btn-accent" href="${it.id}/">Открыть AR</a></div></div>
+    </article>`,
+        )
+        .join('\n') || '<div class="empty">Нет карточек. Добавьте их в ar.content.yml.</div>'
+    }
+  </div>
+</main>
+${footer(depth)}
+</body>
+</html>
+`;
+}
+
+function notFoundPage() {
+  return `${head({ depth: 0, title: `Не найдено — ${siteTitle}` })}
+<body>
+${topbar(0)}
+<main class="wrap section">
+  <h2>Страница не найдена</h2>
+  <p style="color:var(--muted)">Возможно, карточку переименовали или удалили.</p>
+  <a class="btn btn-accent" href="./">На главную</a>
+</main>
+</body>
+</html>
+`;
+}
+
+function favicon() {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="16" fill="${escapeHtml(accent)}"/>
+  <text x="32" y="44" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="30" font-weight="700" fill="#140608">${escapeHtml(brand)}</text>
+</svg>
+`;
+}
+
+const STATIC_FILES = [
+  'assets/ar.css',
+  'assets/ar-viewer.js',
+  'assets/app.js',
+  'assets/compile.js',
+  'vendor/qrcode/qrcode.js',
+  'vendor/three/build/three.module.js',
+  'vendor/three/examples/jsm/renderers/CSS3DRenderer.js',
+  'vendor/mind-ar/dist/mindar-image-three.js',
+  'vendor/mind-ar/dist/controller-mGt1s8dJ.js',
+  'vendor/mind-ar/dist/ui-fBadYuor.js',
+  'vendor/mindar/compiler.js',
+];
+
+function copyStatic() {
+  for (const rel of STATIC_FILES) {
+    const src = path.join(ROOT, rel);
+    if (exists(src)) copyFile(src, path.join(publicDir, rel));
+  }
+}
+
+function prepareItems() {
+  for (const it of items) {
+    const photoPath = it.photo ? path.join(ROOT, it.photo) : '';
+    const videoPath = it.video ? path.join(ROOT, it.video) : '';
+    if (photoPath && exists(photoPath)) {
+      const size = imageSize(photoPath);
+      if (size) it.photoAspect = +(size.width / size.height).toFixed(4);
+      it.photoW = size?.width;
+      it.photoH = size?.height;
+      it.photoSize = fs.statSync(photoPath).size;
+    }
+    if (videoPath && exists(videoPath)) {
+      const size = videoSize(videoPath);
+      if (size) it.videoAspect = +(size.width / size.height).toFixed(4);
+      it.videoW = size?.width;
+      it.videoH = size?.height;
+      it.videoSize = fs.statSync(videoPath).size;
+    }
+    it.presentation = it.presentation === 'screen' ? 'screen' : 'flat';
+    it.hasTarget = exists(path.join(ROOT, 'content/targets', `${it.id}.mind`));
+  }
+}
+
+function copyMedia() {
+  for (const it of items) {
+    for (const key of ['photo', 'video', 'poster']) {
+      const rel = it[key];
+      if (!rel) continue;
+      const src = path.join(ROOT, rel);
+      if (exists(src)) copyFile(src, path.join(publicDir, rel));
+    }
+  }
+}
+
+function writePages() {
+  const pages = {
+    'index.html': indexPage(),
+    'ar/index.html': arIndexPage(),
+    'qr/index.html': qrPage(),
+    'make/index.html': makePage(),
+    '404.html': notFoundPage(),
+    'assets/favicon.svg': favicon(),
+  };
+  for (const it of items) {
+    pages[`ar/${it.id}/index.html`] = arPage(it);
+    pages[`c/${it.id}/index.html`] = cardPage(it);
+  }
+  for (const [rel, html] of Object.entries(pages)) {
+    const file = path.join(publicDir, rel);
+    ensureDir(path.dirname(file));
+    fs.writeFileSync(file, html);
+  }
+}
+
+function writeQr() {
+  for (const it of items) {
+    fs.writeFileSync(path.join(publicDir, 'qr', `${it.id}.svg`), qrSvg(itemUrl(baseUrl, it.id), { size: 1024 }));
+  }
+}
+
+async function writeTargets() {
+  ensureDir(path.join(ROOT, 'content/targets'));
+  ensureDir(path.join(publicDir, 'content/targets'));
+  const results = [];
+  for (const it of items) {
+    const photo = path.join(ROOT, it.photo);
+    if (!it.photo || !exists(photo)) {
+      results.push({ id: it.id, ok: false, reason: `нет файла ${it.photo}` });
+      continue;
+    }
+    const out = path.join(ROOT, 'content/targets', `${it.id}.mind`);
+    try {
+      let info;
+      if (exists(out) && !process.env.FORCE) {
+        info = { bytes: fs.statSync(out).size, cached: true };
+      } else {
+        info = await buildTarget(photo, out, { id: it.id });
+      }
+      copyFile(out, path.join(publicDir, 'content/targets', `${it.id}.mind`));
+      results.push({ id: it.id, ok: true, ...info });
+    } catch (err) {
+      results.push({ id: it.id, ok: false, reason: err.message });
+    }
+  }
+  return results;
+}
+
+function printSummary(targetResults = []) {
+  console.log(`\n📦 ${siteTitle} → ${baseUrl}`);
+  console.log(`   режим: ${mode} · карточек: ${items.length}\n`);
+  for (const it of items) {
+    const states = [];
+    states.push(it.photoW ? `фото ${it.photoW}×${it.photoH}` : 'фото ✖');
+    if (it.video) states.push(it.videoW ? `видео ${it.videoW}×${it.videoH} ${humanSize(it.videoSize)}` : 'видео ✖');
+    const t = targetResults.find((r) => r.id === it.id);
+    if (t) states.push(t.ok ? `метка ${humanSize(t.bytes)}${t.cached ? ' (из кэша)' : ''}` : `метка ✖ (${t.reason})`);
+    else if (it.hasTarget) states.push('метка (уже была)');
+    console.log(`   • ${it.id.padEnd(16)} ${states.join(' · ')}`);
+  }
+  const bad = targetResults.filter((r) => !r.ok);
+  if (bad.length) {
+    console.log('\n⚠ Не удалось собрать метки:');
+    for (const b of bad) console.log(`   - ${b.id}: ${b.reason}`);
+    console.log('   Фото должно быть JPEG/PNG с большим количеством деталей.');
+  }
+  console.log('\n✅ Готово: public/');
+  console.log('   Локально: npm run serve   ·   Публикация: пуш в main (GitHub Actions)\n');
+}
+
+async function main() {
+  prepareItems();
+
+  if (onlyTargets) {
+    const results = await writeTargets();
+    printSummary(results);
+    return;
+  }
+
+  ensureDir(publicDir);
+
+  let targetResults = [];
+  if (!noTargets) {
+    console.log('\n⏳ Компилирую AR-метки (первый запуск может занять минуту)…');
+    targetResults = await writeTargets();
+    for (const it of items) it.hasTarget = exists(path.join(publicDir, 'content/targets', `${it.id}.mind`));
+  }
+
+  copyStatic();
+  copyMedia();
+  writeJsonData();
+  writePages();
+  writeQr();
+
+  printSummary(targetResults);
+}
+
+main().catch((err) => {
+  console.error('\n✖ Сборка упала:', err);
+  process.exit(1);
+});

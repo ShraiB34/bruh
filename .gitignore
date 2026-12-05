@@ -1,0 +1,12 @@
+node_modules/
+.DS_Store
+Thumbs.db
+*.log
+
+# собранный сайт: генерируется командой `npm run build`
+# (на GitHub Pages его публикует workflow .github/workflows/deploy.yml)
+/public/
+
+# служебные файлы локальной проверки
+tmp/
+.cache/

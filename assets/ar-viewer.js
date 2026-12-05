@@ -1,0 +1,288 @@
+// AR-вьюер: камера -> распознавание фото -> видео «в воздухе» над фото.
+// Библиотеки лежат локально в vendor/, внешний CDN не нужен.
+// Пути относительные — работают и в корне домена, и в подпапке.
+import * as THREE from '../../../vendor/three/build/three.module.js';
+import { MindARThree } from '../../../vendor/mind-ar/dist/mindar-image-three.js';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+
+function readConfig() {
+  const el = $('#ar-config');
+  if (!el) return null;
+  try {
+    return JSON.parse(el.textContent);
+  } catch (err) {
+    console.error('Не удалось прочитать конфиг AR', err);
+    return null;
+  }
+}
+
+const config = readConfig();
+const cfgId = config?.id || '';
+
+function showMessage(html) {
+  const box = $('#ar-message');
+  if (!box) return;
+  box.innerHTML = `<div class="ar-message-card">${html}</div>`;
+  box.classList.add('show');
+}
+
+function isSecure() {
+  return location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname);
+}
+
+function supportsAR() {
+  let webgl2 = false;
+  try {
+    webgl2 = !!document.createElement('canvas').getContext('webgl2');
+  } catch {
+    webgl2 = false;
+  }
+  return isSecure() && !!navigator.mediaDevices?.getUserMedia && webgl2;
+}
+
+function fallbackCard(reason) {
+  const page = cfgId ? `../../c/${encodeURIComponent(cfgId)}/` : '../../';
+  return `<p>${reason}</p>
+    <a class="btn btn-accent btn-block" href="${page}">Открыть видео без камеры</a>
+    <a class="btn btn-ghost btn-block" href="../../">Все карточки</a>`;
+}
+
+function escapeId(id) {
+  return String(id).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function setStatus(found) {
+  const badge = $('#ar-status');
+  const text = $('#ar-status-text');
+  badge?.classList.toggle('detected', found);
+  if (text) text.textContent = found ? 'Фото найдено' : 'Ищу фото в кадре';
+}
+
+function buildVideoPlane(anchor, cfg) {
+  const video = document.createElement('video');
+  video.src = cfg.video;
+  if (cfg.poster) video.poster = cfg.poster;
+  video.playsInline = true;
+  video.setAttribute('playsinline', '');
+  video.setAttribute('webkit-playsinline', '');
+  video.setAttribute('preload', 'auto');
+  video.loop = !!cfg.loop;
+  video.muted = cfg.muted !== false;
+  video.controls = false;
+  video.setAttribute('aria-label', cfg.title || 'Видео');
+  video.style.position = 'fixed';
+  video.style.width = '1px';
+  video.style.height = '1px';
+  video.style.opacity = '0';
+  video.style.pointerEvents = 'none';
+  video.style.left = '0';
+  video.style.top = '0';
+  document.body.appendChild(video);
+
+  const texture = new THREE.VideoTexture(video);
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+
+  const material = new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+  mesh.visible = false;
+
+  // Фото-метка в mind-ar: высота = 1, ширина = w/h
+  const markerAspect = cfg.aspect > 0 ? cfg.aspect : 4 / 3;
+  const scale = cfg.scale > 0 ? cfg.scale : 1.15;
+  const width = markerAspect * scale;
+  const presentation = cfg.presentation === 'screen' ? 'screen' : 'flat';
+
+  const layout = () => {
+    const videoAspect =
+      video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : cfg.videoAspect > 0 ? cfg.videoAspect : 16 / 9;
+    const height = width / videoAspect;
+    mesh.scale.set(width, height, 1);
+
+    if (presentation === 'screen') {
+      const tilt = 0.32;
+      mesh.rotation.set(-Math.PI / 2 + tilt, 0, 0);
+      mesh.position.set(0, height * 0.5 * Math.cos(tilt) + 0.02, 0.02);
+    } else {
+      mesh.rotation.set(0, 0, 0);
+      mesh.position.set(0, cfg.offsetY ?? 0, 0.03);
+    }
+  };
+  layout();
+  video.addEventListener('loadedmetadata', layout);
+
+  anchor.group.add(mesh);
+
+  return { video, mesh };
+}
+
+async function start() {
+  if (!config) {
+    showMessage(
+      '<h2>Нет данных для AR</h2><p>Страница открыта без конфигурации карточки.</p><a class="btn btn-accent btn-block" href="../../">На главную</a>',
+    );
+    return;
+  }
+
+  if (config.hasTarget === false) {
+    if (window.AR_AUTO_REDIRECT !== false) {
+      location.replace(`../../c/${encodeURIComponent(cfgId)}/`);
+      return;
+    }
+    showMessage(
+      `<h2>AR-метка ещё не собрана</h2><p>Для этого фото не сгенерирован файл <span class="mono">content/targets/${escapeId(cfgId)}.mind</span>. <a href="/make/">Соберите его в браузере</a> или выполните <span class="mono">npm run build:targets</span>.</p>${fallbackCard('Пока можно посмотреть видео как обычную страницу.')}`,
+    );
+    return;
+  }
+
+  if (!supportsAR()) {
+    const reason = isSecure()
+      ? 'Браузер не поддерживает WebGL2 или камеру. Откройте страницу в Safari (iOS) или Chrome (Android).'
+      : 'Страница открыта без HTTPS — камера в браузере недоступна.';
+    const auto = window.AR_AUTO_REDIRECT !== false;
+    if (auto) {
+      location.replace(`../../c/${encodeURIComponent(cfgId)}/`);
+      return;
+    }
+    showMessage(`<h2>Камера недоступна</h2>${fallbackCard(reason)}`);
+    return;
+  }
+
+  const mindarThree = new MindARThree({
+    container: $('#ar-container'),
+    imageTargetSrc: config.target,
+    maxTrack: 1,
+    uiLoading: 'no',
+    uiScanning: 'yes',
+    uiError: 'no',
+    filterMinCF: config.filterMinCF ?? null,
+    filterBeta: config.filterBeta ?? null,
+    warmupTolerance: config.warmupTolerance ?? null,
+    missTolerance: config.missTolerance ?? null,
+  });
+  window.__ar = mindarThree;
+
+  const { renderer, scene, camera } = mindarThree;
+  const anchor = mindarThree.addAnchor(0);
+  const { video, mesh } = buildVideoPlane(anchor, config);
+
+  let playing = false;
+
+  const play = async () => {
+    try {
+      await video.play();
+      playing = true;
+      const btn = $('#ar-unmute');
+      if (btn) btn.hidden = video.muted;
+    } catch (err) {
+      if (video.muted) {
+        console.info('видео не запустилось', err?.name);
+        return;
+      }
+      // автозапуск со звуком запрещён браузером — стартуем беззвучно, звук по кнопке
+      video.muted = true;
+      try {
+        await video.play();
+        playing = true;
+        const btn = $('#ar-unmute');
+        if (btn) btn.hidden = false;
+      } catch (e) {
+        console.info('видео не запустилось даже без звука', e?.name);
+      }
+    }
+  };
+
+  anchor.onTargetFound = () => {
+    setStatus(true);
+    mesh.visible = true;
+    if (!playing) play();
+    else video.play().catch(() => {});
+  };
+
+  anchor.onTargetLost = () => {
+    setStatus(false);
+    mesh.visible = false;
+    video.pause();
+  };
+
+  try {
+    await mindarThree.start();
+  } catch (err) {
+    console.error('Не удалось запустить AR', err);
+    showMessage(
+      `<h2>Камера не запустилась</h2>${fallbackCard('Разрешите доступ к камере в настройках браузера и перезагрузите страницу.')}`,
+    );
+    return;
+  }
+
+  $('#ar-loading')?.classList.add('hidden');
+  const hint = $('#ar-hint');
+  if (hint) hint.hidden = false;
+
+  renderer.setAnimationLoop(() => {
+    renderer.render(scene, camera);
+  });
+
+  const help = $('#ar-help');
+  $('#ar-help-btn')?.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    help?.classList.add('show');
+    video.pause();
+  });
+  $('#ar-help-close')?.addEventListener('click', () => {
+    help?.classList.remove('show');
+    if (anchor.visible) video.play().catch(() => {});
+  });
+  help?.addEventListener('click', (ev) => {
+    if (ev.target === help) {
+      help.classList.remove('show');
+      if (anchor.visible) video.play().catch(() => {});
+    }
+  });
+
+  const unmuteBtn = $('#ar-unmute');
+  unmuteBtn?.addEventListener('click', async () => {
+    video.muted = false;
+    try {
+      await video.play();
+      unmuteBtn.hidden = true;
+    } catch (err) {
+      console.warn('звук не включился', err);
+    }
+  });
+
+  // тап по экрану — пауза/воспроизведение
+  $('#ar-container')?.addEventListener('click', (ev) => {
+    if (ev.target.closest('button, a')) return;
+    if (video.paused) video.play().catch(() => {});
+    else video.pause();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) video.pause();
+  });
+}
+
+function stopAll() {
+  try {
+    window.__ar?.stop?.();
+  } catch (err) {
+    console.warn(err);
+  }
+  document.querySelectorAll('#ar-container video, body > video').forEach((v) => {
+    v.srcObject?.getTracks?.().forEach((t) => t.stop());
+    v.pause();
+  });
+}
+
+window.addEventListener('pagehide', stopAll);
+
+start();
