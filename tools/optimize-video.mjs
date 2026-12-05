@@ -15,7 +15,11 @@ const num = (flag, fallback) => {
   return i >= 0 && args[i + 1] ? parseFloat(args[i + 1]) : fallback;
 };
 
-const CRF = num('crf', 28);
+const CRF_RAW = args.includes('--crf') ? num('crf', 28) : null;
+const CRF = CRF_RAW ?? 28;
+const PRESET = args.includes('--preset') ? args[args.indexOf('--preset') + 1] : 'medium';
+const AUTO = args.includes('--auto') || CRF_RAW === null;
+const FORCE_LADDER = args.includes('--force-ladder');
 const MAX_WIDTH = num('max-width', 1080);
 const AUDIO_KBPS = num('audio', 96);
 const REPLACE = args.includes('--inplace');
@@ -75,7 +79,9 @@ for (const file of files) {
   const stat = fs.statSync(file);
   const before = stat.size;
   const out = REPLACE ? file.replace(/\.(\w+)$/, '.tmp.mp4') : file.replace(/(\.[^.]+)$/, '.opt.mp4');
-  const scale = `scale='min(${MAX_WIDTH},iw)':-2`;
+  // ограничиваем обе стороны, сохраняя пропорции; без force_divisible_by (нет в старых ffmpeg)
+  const scaleH = Math.round((MAX_WIDTH * 1.7778) / 2) * 2;
+  const scale = `scale=w='min(${MAX_WIDTH},iw)':h='min(${scaleH},ih)':force_original_aspect_ratio=decrease`;
 
   console.log(`\n🎬 ${path.relative(ROOT, file)} (${humanSize(before)})`);
   const started = Date.now();
@@ -88,7 +94,7 @@ for (const file of files) {
         '-vf', scale,
         '-c:v', 'libx264',
         '-crf', String(CRF),
-        '-preset', 'medium',
+        '-preset', PRESET,
         '-profile:v', 'high',
         '-pix_fmt', 'yuv420p',
         '-movflags', '+faststart',
@@ -110,13 +116,60 @@ for (const file of files) {
   console.log(`   → ${path.relative(ROOT, out)} · ${humanSize(after)}${dur ? ` · ${dur.toFixed(1)} с · ${kbps} кбит/с` : ''}`);
   console.log(`   сохранено ${(((before - after) / before) * 100).toFixed(0)}% · ${((Date.now() - started) / 1000).toFixed(1)} с`);
 
-  if (after > LIMIT_MB * 1024 * 1024) {
-    console.log(`   ⚠ всё ещё больше ${LIMIT_MB} МБ — запустите с --crf ${CRF + 3} или --max-width 720`);
+  let finalSize = after;
+  let finalOut = out;
+  if ((AUTO || FORCE_LADDER) && after > LIMIT_MB * 1024 * 1024) {
+    const ladder = [
+      { crf: 30, width: 720 },
+      { crf: 32, width: 720 },
+      { crf: 34, width: 540 },
+      { crf: 36, width: 540 },
+      { crf: 34, width: 480 },
+    ];
+    for (const step of ladder) {
+      const retry = out.replace(/\.opt\.mp4$/, `.ladder${step.crf}.mp4`);
+      console.log(`   ↻ не влезло в ${LIMIT_MB} МБ — пробую ${step.width}p, crf ${step.crf}…`);
+      try {
+        execFileSync(
+          ffmpeg,
+          [
+            '-y', '-i', file,
+            '-vf', `scale=w='min(${step.width},iw)':h='min(${Math.round((step.width * 1.7778) / 2) * 2},ih)':force_original_aspect_ratio=decrease`,
+            '-c:v', 'libx264', '-crf', String(step.crf), '-preset', PRESET,
+            '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
+            '-c:a', 'aac', '-b:a', '96k', '-ac', '2', retry,
+          ],
+          { stdio: ['ignore', 'ignore', 'pipe'] },
+        );
+      } catch {
+        continue;
+      }
+      const size = fs.statSync(retry).size;
+      console.log(`     → ${humanSize(size)}`);
+      if (size <= LIMIT_MB * 1024 * 1024) {
+        if (finalOut !== out && fs.existsSync(finalOut)) fs.unlinkSync(finalOut);
+        finalOut = retry;
+        finalSize = size;
+        break;
+      }
+      if (size < finalSize) {
+        if (finalOut !== out && fs.existsSync(finalOut)) fs.unlinkSync(finalOut);
+        finalOut = retry;
+        finalSize = size;
+      } else if (fs.existsSync(retry)) {
+        fs.unlinkSync(retry);
+      }
+    }
   }
-  saved += before - after;
+
+  if (finalSize > LIMIT_MB * 1024 * 1024) {
+    console.log(`   ⚠ всё ещё больше ${LIMIT_MB} МБ — запустите с --crf ${CRF + 4} или --max-width 540`);
+  }
+  if (finalOut !== out) console.log(`   ✔ итог: ${path.relative(ROOT, finalOut)} · ${humanSize(finalSize)}`);
+  saved += before - finalSize;
 
   if (REPLACE) {
-    fs.renameSync(out, file);
+    fs.renameSync(finalOut, file);
     console.log('   ✔ заменён оригинал');
   }
 }
