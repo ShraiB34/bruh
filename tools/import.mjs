@@ -199,6 +199,7 @@ function main() {
     for (const file of listFiles(dir)) {
       const ext = path.extname(file.rel).toLowerCase();
       const rec = { ...file, archive };
+      if (/^incoming\//.test(file.rel)) continue;
       if (PHOTO_EXT.has(ext)) {
         const size = imageSize(file.abs);
         if (!size) {
