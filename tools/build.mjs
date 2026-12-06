@@ -276,7 +276,7 @@ ${topbar(depth, 'qr')}
   </div>
   <div class="notice no-print" style="margin-bottom:20px">
     <span>🖨️</span>
-    <span><strong>Совет:</strong> печатайте QR не меньше 30×30 мм, с белым полем вокруг. Файлы также лежат в <span class="mono">public/qr/</span> (SVG для типографии и PNG для быстрой печати).</span>
+    <span><strong>Совет:</strong> печатайте QR не меньше 30×30 мм, с белым полем вокруг. Файлы также лежат в <span class="mono">public/qr/</span> — векторные SVG, годятся и для типографии, и для быстрой печати.</span>
   </div>
   <div class="qr-grid" id="qr-grid"></div>
 </main>
