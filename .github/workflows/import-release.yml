@@ -5,27 +5,32 @@ name: Импорт AR-архива из релиза
 # Режимы:
 #   inspect — только показать, что внутри (ничего не коммитит)
 #   extract — сжать видео, разложить фото/видео и закоммитить в ветку
+#   add     — добавить ещё одно видео к существующей карточке (без захвата файлов)
 on:
   workflow_dispatch:
     inputs:
       asset_id:
-        description: "ID ассета релиза (пусто = первый .zip в релизах)"
+        description: "ID ассета релиза или latest (самый свежий архив/видео)"
         required: false
-        default: "837182078"
+        default: "latest"
       mode:
-        description: "inspect или extract"
+        description: "inspect / extract / add"
         required: true
         default: "inspect"
+      item_id:
+        description: "ID карточки для режима add (например kotelnikov)"
+        required: false
+        default: "kotelnikov"
       branch:
-        description: "Ветка, куда коммитить (для extract)"
+        description: "Ветка, куда коммитить"
         required: false
-        default: "arena/af2f9d6d-bruh"
+        default: "main"
       video_crf:
-        description: "Качество видео (crf, меньше = лучше)"
+        description: "Качество видео (crf: 28 — отлично, 30 — хорошо, 32 — компактно)"
         required: false
-        default: "28"
+        default: "30"
       video_width:
-        description: "Максимальная ширина видео"
+        description: "Максимальная ширина видео (1080 / 720 / 540)"
         required: false
         default: "1080"
 
@@ -47,9 +52,14 @@ jobs:
         run: |
           set -euo pipefail
           ID="${{ inputs.asset_id }}"
-          if [ -z "$ID" ]; then
+          if [ -z "$ID" ] || [ "$ID" = "latest" ]; then
+            # самый свежий релиз, а в нём — самый свежий архив/видео
             ID=$(gh api "repos/${{ github.repository }}/releases" \
-              --jq '[.[] | .assets[] | select(.name | endswith(".zip"))][0].id')
+              --jq '[.[] | .assets[] | select(.name | test("\\.(zip|mp4|mov|m4v|webm)$"; "i"))] | sort_by(.created_at) | last | .id')
+          fi
+          if [ -z "$ID" ] || [ "$ID" = "null" ]; then
+            echo "::error::В релизах не нашлось архивов или видео. Загрузите файл в релиз и повторите."
+            exit 1
           fi
           echo "asset id: $ID"
           gh api -H "Accept: application/octet-stream" \
@@ -94,14 +104,55 @@ jobs:
           echo "== видео =="
           ls -lh media/video
 
-      - name: Закоммитить результат (extract)
-        if: inputs.mode == 'extract'
+      - name: Добавить видео к карточке (add)
+        if: inputs.mode == 'add'
+        env:
+          ITEM_ID: ${{ inputs.item_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p media/video media/poster
+          ID="${ITEM_ID:-kotelnikov}"
+          SRC=$(find /tmp/unpacked -type f \( -iname '*.mp4' -o -iname '*.mov' -o -iname '*.m4v' -o -iname '*.webm' \) -not -path '*/__MACOSX/*' | head -1)
+          if [ -z "$SRC" ]; then
+            echo "::error::В ассете нет видеофайла"
+            exit 1
+          fi
+          echo "источник: $SRC"
+          ffmpeg -y -loglevel error -i "$SRC" \
+            -vf "scale=w='min(${{ inputs.video_width }},iw)':h='min(1920,ih)':force_original_aspect_ratio=decrease" \
+            -c:v libx264 -crf "${{ inputs.video_crf }}" -preset medium -profile:v high -pix_fmt yuv420p \
+            -movflags +faststart -c:a aac -b:a 96k -ac 2 "media/video/$ID.mp4"
+          ffmpeg -y -loglevel error -ss 2 -i "media/video/$ID.mp4" -frames:v 1 \
+            -vf "scale='min(1024,iw)':-2" -q:v 3 "media/poster/$ID.jpg" || true
+          ls -lh "media/video/$ID.mp4" "media/poster/$ID.jpg" 2>/dev/null || true
+          node - "$ID" <<'JS'
+          const fs = require('fs');
+          const id = process.argv[2];
+          const file = 'ar.content.yml';
+          let text = fs.readFileSync(file, 'utf8');
+          const block = `  - id: ${id}\n`;
+          if (text.includes(block)) {
+            console.log('карточка уже есть — обновляю пути к видео');
+            text = text.replace(new RegExp(`(${block}[\\s\\S]*?video:\\s*)\\S+`), `$1media/video/${id}.mp4`);
+          } else {
+            text += `\n  - id: ${id}\n    title: "${id}"\n    caption: "Наведите камеру на фото — появится видео."\n    photo: media/photo/${id}.jpg\n    video: media/video/${id}.mp4\n    poster: media/poster/${id}.jpg\n    audio: true\n    loop: false\n`;
+          }
+          fs.writeFileSync(file, text);
+          console.log('ar.content.yml обновлён');
+          JS
+
+      - name: Собрать AR-метку (add)
+        if: inputs.mode == 'add'
+        run: node tools/build.mjs --targets
+
+      - name: Закоммитить результат
+        if: inputs.mode == 'extract' || inputs.mode == 'add'
         run: |
           set -euo pipefail
           rm -rf .import-tmp
           git config user.name "AR import bot"
           git config user.email "actions@github.com"
-          git add media/photo media/video
+          git add media/photo media/video media/poster content/targets ar.content.yml
           if git diff --cached --quiet; then
             echo "Нечего коммитить"
             exit 0
