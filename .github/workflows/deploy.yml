@@ -27,6 +27,10 @@ jobs:
 
       - name: Установка зависимостей
         run: npm ci --no-audit --no-fund
+        continue-on-error: true
+
+      - name: Проверка, что зависимости на месте
+        run: npm ls --depth=0 || npm install --no-audit --no-fund
 
       - name: Проверка контента
         run: npm run check
