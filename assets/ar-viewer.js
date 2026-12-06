@@ -181,7 +181,7 @@ async function start() {
       await video.play();
       playing = true;
       const btn = $('#ar-unmute');
-      if (btn) btn.hidden = video.muted;
+      if (btn) btn.hidden = !config.audio;
     } catch (err) {
       if (video.muted) {
         console.info('видео не запустилось', err?.name);

@@ -423,7 +423,7 @@ function prepareItems() {
       it.videoH = size?.height;
       it.videoSize = fs.statSync(videoPath).size;
     }
-    it.presentation = it.presentation === 'screen' ? 'screen' : 'flat';
+    it.presentation = it.presentation === 'flat' ? 'flat' : 'screen';
     it.hasTarget = exists(path.join(ROOT, 'content/targets', `${it.id}.mind`));
   }
 }
