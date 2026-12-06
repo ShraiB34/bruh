@@ -11,7 +11,11 @@ export function readConfig() {
   const merged = { ...site, ...(site.site || {}) };
   // В CI адрес сайта вычисляется из репозитория, поэтому переименование
   // репозитория или перенос на свой домен не ломают ни ссылки, ни QR-коды.
-  const baseUrl = String(process.env.SITE_BASE_URL || merged.baseUrl || '').replace(/\/+$/, '');
+  const rawBase = String(process.env.SITE_BASE_URL || merged.baseUrl || '');
+  // домен нечувствителен к регистру, но для QR важна каждая буква — приводим хост к нижнему
+  const baseUrl = rawBase
+    .replace(/^(https?:\/\/)([^/]+)/i, (_, proto, host) => proto + host.toLowerCase())
+    .replace(/\/+$/, '');
   const items = (content.items || []).filter(Boolean).map((it) => normalizeItem(it));
   return { site: merged, items, baseUrl };
 }
