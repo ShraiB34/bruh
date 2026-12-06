@@ -6,12 +6,12 @@
 #           и в имя файла AR-метки: content/targets/<id>.mind
 # photo     путь к фото-метке
 # video     видео, которое играет поверх фото
-# qr        по этой ссылке QR-код ведёт на страницу  (по умолчанию /ar/<id>/)
 # title     заголовок на странице
 # caption   подпись
 # poster    картинка-превью для видео
-# audio     true/false — нужен ли звук (false = видео играет беззвучно, автостарт надёжнее)
+# audio     true/false — нужен ли звук (false = играет беззвучно, автостарт надёжнее)
 # loop      зациклить видео
+# scale     размер видео относительно фото (1.0 = по ширине фото, 1.3 = на 30% крупнее)
 
 items:
   - id: kotelnikov
@@ -20,5 +20,68 @@ items:
     photo: media/photo/kotelnikov.jpg
     video: media/video/kotelnikov.mp4
     poster: media/poster/kotelnikov.jpg
+    audio: true
+    loop: false
+
+  - id: popov
+    title: "Александр Степанович Попов"
+    caption: "Наведите камеру на портрет — появится видео."
+    photo: media/photo/popov.jpg
+    video: media/video/popov.mp4
+    poster: media/poster/popov.jpg
+    audio: true
+    loop: false
+
+  - id: morse
+    title: "Сэмюэл Морзе"
+    caption: "Наведите камеру на портрет — появится видео."
+    photo: media/photo/morse.jpg
+    video: media/video/morse.mp4
+    poster: media/poster/morse.jpg
+    audio: true
+    loop: false
+
+  - id: bell
+    title: "Александр Белл"
+    caption: "Наведите камеру на портрет — появится видео."
+    photo: media/photo/bell.jpg
+    video: media/video/bell.mp4
+    poster: media/poster/bell.jpg
+    audio: true
+    loop: false
+
+  - id: bonch
+    title: "Владимир Дмитриевич Бонч-Бруевич"
+    caption: "Наведите камеру на портрет — появится видео."
+    photo: media/photo/bonch.jpg
+    video: media/video/bonch.mp4
+    poster: media/poster/bonch.jpg
+    audio: true
+    loop: false
+
+  - id: golubitsky
+    title: "Павел Михайлович Голубицкий"
+    caption: "Наведите камеру на портрет — появится видео."
+    photo: media/photo/golubitsky.jpg
+    video: media/video/golubitsky.mp4
+    poster: media/poster/golubitsky.jpg
+    audio: true
+    loop: false
+
+  - id: shilling
+    title: "Павел Львович Шиллинг"
+    caption: "Наведите камеру на портрет — появится видео."
+    photo: media/photo/shilling.jpg
+    video: media/video/shilling.mp4
+    poster: media/poster/shilling.jpg
+    audio: true
+    loop: false
+
+  - id: yakobi
+    title: "Борис Семёнович Якоби"
+    caption: "Наведите камеру на портрет — появится видео."
+    photo: media/photo/yakobi.jpg
+    video: media/video/yakobi.mp4
+    poster: media/poster/yakobi.jpg
     audio: true
     loop: false
