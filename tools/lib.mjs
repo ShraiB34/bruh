@@ -9,7 +9,9 @@ export function readConfig() {
   const site = parseYaml(fs.readFileSync(path.join(ROOT, 'ar.config.yml'), 'utf8')) || {};
   const content = parseYaml(fs.readFileSync(path.join(ROOT, 'ar.content.yml'), 'utf8')) || {};
   const merged = { ...site, ...(site.site || {}) };
-  const baseUrl = String(merged.baseUrl || '').replace(/\/+$/, '');
+  // В CI адрес сайта вычисляется из репозитория, поэтому переименование
+  // репозитория или перенос на свой домен не ломают ни ссылки, ни QR-коды.
+  const baseUrl = String(process.env.SITE_BASE_URL || merged.baseUrl || '').replace(/\/+$/, '');
   const items = (content.items || []).filter(Boolean).map((it) => normalizeItem(it));
   return { site: merged, items, baseUrl };
 }
