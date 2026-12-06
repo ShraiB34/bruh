@@ -37,6 +37,9 @@ jobs:
 
       - name: Сборка сайта (страницы, QR, AR-метки)
         run: npm run build
+        env:
+          # адрес берётся из самого репозитория: <владелец>.github.io/<репозиторий>
+          SITE_BASE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
 
       - uses: actions/configure-pages@v5
 
