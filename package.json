@@ -1,0 +1,39 @@
+{
+  "name": "ar-gallery",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AR-контент на GitHub Pages: QR -> страница -> камера -> видео поверх фото (mind-ar + three.js)",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "build:targets": "node tools/build.mjs --targets",
+    "build:compiler": "node tools/build-compiler.mjs",
+    "check": "node tools/check.mjs",
+    "qr": "node tools/make-qr.mjs",
+    "demo": "node tools/make-demo.mjs",
+    "serve": "node tools/serve.mjs",
+    "import": "node tools/import.mjs",
+    "split": "node tools/split-archive.mjs",
+    "optimize": "node tools/optimize-video.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ShraiB34/bruh.git"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@msgpack/msgpack": "^2.8.0",
+    "@napi-rs/canvas": "^1.2.1",
+    "@tensorflow/tfjs": "^4.22.0",
+    "mathjs": "^11.12.0",
+    "ml-matrix": "^6.15.1",
+    "svd-js": "^1.1.1",
+    "tinyqueue": "^2.0.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "optionalDependencies": {
+    "@ffmpeg-installer/ffmpeg": "^1.1.0"
+  }
+}

@@ -1,0 +1,110 @@
+name: Импорт AR-архива из релиза
+
+# Запускается вручную: Actions → «Импорт AR-архива из релиза» → Run workflow.
+# Архив берётся из ассетов релиза, распаковывается и раскладывается по media/.
+# Режимы:
+#   inspect — только показать, что внутри (ничего не коммитит)
+#   extract — сжать видео, разложить фото/видео и закоммитить в ветку
+on:
+  workflow_dispatch:
+    inputs:
+      asset_id:
+        description: "ID ассета релиза (пусто = первый .zip в релизах)"
+        required: false
+        default: "837182078"
+      mode:
+        description: "inspect или extract"
+        required: true
+        default: "inspect"
+      branch:
+        description: "Ветка, куда коммитить (для extract)"
+        required: false
+        default: "arena/af2f9d6d-bruh"
+      video_crf:
+        description: "Качество видео (crf, меньше = лучше)"
+        required: false
+        default: "28"
+      video_width:
+        description: "Максимальная ширина видео"
+        required: false
+        default: "1080"
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 1
+
+      - name: Скачать архив из релиза
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ID="${{ inputs.asset_id }}"
+          if [ -z "$ID" ]; then
+            ID=$(gh api "repos/${{ github.repository }}/releases" \
+              --jq '[.[] | .assets[] | select(.name | endswith(".zip"))][0].id')
+          fi
+          echo "asset id: $ID"
+          gh api -H "Accept: application/octet-stream" \
+            "repos/${{ github.repository }}/releases/assets/$ID" > /tmp/archive.zip
+          ls -lh /tmp/archive.zip
+          unzip -q -o /tmp/archive.zip -d /tmp/unpacked
+          echo "== структура =="
+          find /tmp/unpacked -type f -printf '%10s  %p\n' | sort -k2 | head -200
+          echo "== итого =="
+          du -sh /tmp/unpacked
+          echo "== расширения =="
+          find /tmp/unpacked -type f | sed 's/.*\.//' | sort | uniq -c | sort -rn
+
+      - name: Подготовка медиа (extract)
+        if: inputs.mode == 'extract'
+        run: |
+          set -euo pipefail
+          mkdir -p media/photo media/video media/poster .import-tmp
+          # изображения — в media/photo (кроме служебных иконок и превью)
+          find /tmp/unpacked -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
+            -not -path '*/__MACOSX/*' -size +40k | while read -r f; do
+            base=$(basename "$f")
+            case "$base" in
+              *icon*|*logo*|*loading*|*preview*|*poster*|*thumb*) continue ;;
+            esac
+            cp "$f" "media/photo/$base"
+          done
+          echo "== фото =="
+          ls -lh media/photo
+
+          # видео — пережимаем в MP4/H.264 с faststart
+          find /tmp/unpacked -type f \( -iname '*.mp4' -o -iname '*.mov' -o -iname '*.m4v' -o -iname '*.webm' \) \
+            -not -path '*/__MACOSX/*' | while read -r f; do
+            base=$(basename "${f%.*}")
+            echo "→ $f"
+            ffmpeg -y -loglevel error -i "$f" \
+              -vf "scale=w='min(${{ inputs.video_width }},iw)':h='min(1920,ih)':force_original_aspect_ratio=decrease" \
+              -c:v libx264 -crf "${{ inputs.video_crf }}" -preset medium -profile:v high -pix_fmt yuv420p \
+              -movflags +faststart -c:a aac -b:a 96k -ac 2 \
+              "media/video/$base.mp4" || echo "не удалось: $f"
+          done
+          echo "== видео =="
+          ls -lh media/video
+
+      - name: Закоммитить результат (extract)
+        if: inputs.mode == 'extract'
+        run: |
+          set -euo pipefail
+          rm -rf .import-tmp
+          git config user.name "AR import bot"
+          git config user.email "actions@github.com"
+          git add media/photo media/video
+          if git diff --cached --quiet; then
+            echo "Нечего коммитить"
+            exit 0
+          fi
+          git commit -m "Импорт AR-контента из релиза"
+          git push origin HEAD:${{ inputs.branch }}
