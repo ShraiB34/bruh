@@ -68,8 +68,8 @@ function topbar(depth, active = '') {
       <span>${escapeHtml(siteTitle)}<small>AR-контент на GitHub Pages</small></span>
     </a>
     <nav class="row" style="gap:8px">
-      <a class="btn btn-ghost" href="${p || '.'}/qr/" ${active === 'qr' ? 'aria-current="page"' : ''}>QR-коды</a>
-      <a class="btn btn-ghost" href="${p || '.'}/make/" ${active === 'make' ? 'aria-current="page"' : ''}>Добавить фото</a>
+      <a class="btn btn-ghost" href="${p}qr/" ${active === 'qr' ? 'aria-current="page"' : ''}>QR-коды</a>
+      <a class="btn btn-ghost" href="${p}make/" ${active === 'make' ? 'aria-current="page"' : ''}>Добавить фото</a>
     </nav>
   </div>
 </header>`;
@@ -281,7 +281,7 @@ ${topbar(depth, 'qr')}
   <div class="qr-grid" id="qr-grid"></div>
 </main>
 ${footer(depth)}
-<script>window.AR_ROOT = ${JSON.stringify(p)};</script>
+<script>window.AR_ROOT = ${JSON.stringify(p.replace(/\/+$/, ''))};</script>
 <script src="${p}data.js"></script>
 <script src="${p}assets/app.js"></script>
 <script>window.AR_QR && AR_QR.renderGallery();</script>
