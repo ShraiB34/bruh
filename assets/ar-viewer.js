@@ -25,6 +25,26 @@ function showMessage(html) {
   if (!box) return;
   box.innerHTML = `<div class="ar-message-card">${html}</div>`;
   box.classList.add('show');
+  // экран «Запускаем камеру» больше не нужен — иначе он висит под сообщением
+  document.getElementById('ar-loading')?.classList.add('hidden');
+}
+
+/** Человеческое объяснение ошибки камеры по её имени. */
+function cameraReason(err) {
+  const name = err?.name || '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+    return (
+      '<p>Браузер не дал доступ к камере для этого сайта.</p>' +
+      '<p style="font-size:13px">iPhone (Safari): нажмите «aA» слева от адреса → «Настройки веб-сайта» → Камера → «Разрешить», затем перезагрузите страницу.<br>' +
+      'Android (Chrome): нажмите на замок слева от адреса → «Разрешения» → Камера → «Разрешить», затем перезагрузите.</p>'
+    );
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return '<p>Браузер не нашёл камеру на этом устройстве.</p>';
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return '<p>Камеру уже занимает другое приложение. Закройте его и перезагрузите страницу.</p>';
+  }
+  if (name === 'OverconstrainedError') return '<p>Камера не поддерживает нужный режим. Попробуйте другую камеру или другой браузер.</p>';
+  return '<p>Разрешите доступ к камере в настройках браузера и перезагрузите страницу.</p>';
 }
 
 function isSecure() {
@@ -43,7 +63,7 @@ function supportsAR() {
 
 function fallbackCard(reason) {
   const page = cfgId ? `../../c/${encodeURIComponent(cfgId)}/` : '../../';
-  return `<p>${reason}</p>
+  return `${reason ? `<p>${reason}</p>` : ''}
     <a class="btn btn-accent btn-block" href="${page}">Открыть видео без камеры</a>
     <a class="btn btn-ghost btn-block" href="../../">Все карточки</a>`;
 }
@@ -217,9 +237,7 @@ async function start() {
     await mindarThree.start();
   } catch (err) {
     console.error('Не удалось запустить AR', err);
-    showMessage(
-      `<h2>Камера не запустилась</h2>${fallbackCard('Разрешите доступ к камере в настройках браузера и перезагрузите страницу.')}`,
-    );
+    showMessage(`<h2>Камера не запустилась</h2>${cameraReason(err)}${fallbackCard('')}`);
     return;
   }
 
