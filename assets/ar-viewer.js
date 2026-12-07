@@ -289,6 +289,7 @@ async function start() {
 
   anchor.onTargetFound = () => {
     setStatus(true);
+    showPinButton(true);
     revealWhenReady();
     if (!playing) play();
     else video.play().catch(() => {});
@@ -296,6 +297,7 @@ async function start() {
 
   anchor.onTargetLost = () => {
     setStatus(false);
+    showPinButton(false);
     mesh.visible = false;
     video.pause();
   };
@@ -365,6 +367,99 @@ async function start() {
       help.classList.remove('show');
       if (anchor.visible) video.play().catch(() => {});
     }
+  });
+
+  // ── Закрепить: видео на весь экран, камеру можно опустить ──────────────
+  // Камера и трекинг останавливаются совсем — телефон не греется и не тратит батарею.
+  const pinned = $('#ar-pinned');
+  const pinnedVideo = $('#ar-pinned-video');
+  const pinBtn = $('#ar-pin');
+  let isPinned = false;
+  let pinTime = 0;
+
+  const showPinButton = (on) => {
+    if (pinBtn && !isPinned) pinBtn.hidden = !on;
+  };
+
+  const pin = async () => {
+    if (isPinned) return;
+    isPinned = true;
+    pinTime = video.currentTime || 0;
+
+    // останавливаем камеру и трекинг
+    try {
+      mindarThree.stop();
+    } catch (err) {
+      console.warn('не удалось остановить камеру', err);
+    }
+    renderer.setAnimationLoop(null);
+    video.pause();
+
+    pinnedVideo.src = video.src;
+    pinnedVideo.currentTime = pinTime;
+    pinnedVideo.muted = video.muted;
+    pinnedVideo.loop = video.loop;
+    pinned.hidden = false;
+    document.body.classList.add('ar-is-pinned');
+    try {
+      await pinnedVideo.play();
+    } catch (err) {
+      console.info('закреплённое видео не стартовало', err?.name);
+    }
+    // если звук был выключен — показать кнопку включения
+    const soundBtn = $('#ar-pinned-sound');
+    if (soundBtn) soundBtn.hidden = !video.muted;
+  };
+
+  const unpin = async () => {
+    if (!isPinned) return;
+    isPinned = false;
+    pinTime = pinnedVideo.currentTime || 0;
+    pinnedVideo.pause();
+    pinnedVideo.removeAttribute('src');
+    pinnedVideo.load();
+    pinned.hidden = true;
+    document.body.classList.remove('ar-is-pinned');
+
+    // возвращаем камеру и трекинг
+    try {
+      await mindarThree.start();
+    } catch (err) {
+      console.error('камера не запустилась заново', err);
+      showMessage(`<h2>Камера не запустилась</h2>${cameraReason(err)}${fallbackCard('')}`);
+      return;
+    }
+    renderer.setAnimationLoop(() => {
+      stepSmoothing();
+      renderer.render(scene, camera);
+    });
+    // продолжаем с того же места и снова прячем до готового кадра
+    video.currentTime = pinTime;
+    firstFrame = false;
+    mesh.visible = false;
+    const resume = () => {
+      firstFrame = true;
+      mesh.visible = anchor.visible;
+      layout();
+    };
+    if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(resume);
+    else video.addEventListener('loadeddata', resume, { once: true });
+    video.play().catch(() => {});
+  };
+
+  pinBtn?.addEventListener('click', pin);
+  $('#ar-pinned-close')?.addEventListener('click', unpin);
+  $('#ar-pinned-back')?.addEventListener('click', unpin);
+  $('#ar-pinned-sound')?.addEventListener('click', async () => {
+    pinnedVideo.muted = false;
+    video.muted = false;
+    try {
+      await pinnedVideo.play();
+    } catch (err) {
+      console.warn(err);
+    }
+    const soundBtn = $('#ar-pinned-sound');
+    if (soundBtn) soundBtn.hidden = true;
   });
 
   const unmuteBtn = $('#ar-unmute');
