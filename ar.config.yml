@@ -21,3 +21,12 @@ accent: "#ff6a3d"
 video:
   autoplay: true
   loop: false
+
+# Как видео ложится на фото в AR.
+#  presentation: flat   — плашмя на фото, «ожившая картина» (по умолчанию)
+#                screen — наклонный экран, стоящий на фото
+#  fit: cover           — видео закрывает фото целиком, края обрезаются (по умолчанию)
+#       contain         — видео целиком внутри фото, по краям поля
+ar:
+  presentation: flat
+  fit: cover

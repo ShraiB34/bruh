@@ -115,25 +115,61 @@ function buildVideoPlane(anchor, cfg) {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
   mesh.visible = false;
 
-  // Фото-метка в mind-ar: высота = 1, ширина = w/h
-  const markerAspect = cfg.aspect > 0 ? cfg.aspect : 4 / 3;
-  const scale = cfg.scale > 0 ? cfg.scale : 1.15;
-  const width = markerAspect * scale;
+  // Координаты mind-ar: 1 единица = ШИРИНА фото (не высота).
+  // Значит фото занимает прямоугольник 1 × (1/aspect).
+  const markerAspect = cfg.aspect > 0 ? cfg.aspect : 3 / 4;
+  const photoW = 1;
+  const photoH = photoW / markerAspect;
+
   const presentation = cfg.presentation === 'screen' ? 'screen' : 'flat';
+  const fit = cfg.fit === 'contain' ? 'contain' : 'cover';
+  // 1.0 — ровно по фото; больше — чуть крупнее
+  const scale = cfg.scale > 0 ? cfg.scale : 1;
 
   const layout = () => {
     const videoAspect =
       video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : cfg.videoAspect > 0 ? cfg.videoAspect : 16 / 9;
-    const height = width / videoAspect;
+    const targetW = photoW * scale;
+    const targetH = photoH * scale;
+
+    let width;
+    let height;
+
+    if (presentation === 'screen') {
+      // видео «экраном», по ширине фото, с сохранением пропорций видео
+      width = targetW;
+      height = width / videoAspect;
+    } else if (fit === 'contain') {
+      // видео целиком внутри плаката (по краям могут остаться поля)
+      width = targetW;
+      height = width / videoAspect;
+      if (height > targetH) {
+        height = targetH;
+        width = height * videoAspect;
+      }
+    } else {
+      // видео закрывает плакат целиком, лишнее обрезается по краям.
+      // Видео обычно шире плаката: срезаем по 1% с краёв — незаметно,
+      // зато остаётся запас на неточность трекинга.
+      const bleed = 1.02;
+      height = targetH * bleed;
+      width = height * videoAspect;
+      if (width < targetW * bleed) {
+        width = targetW * bleed;
+        height = width / videoAspect;
+      }
+    }
+
     mesh.scale.set(width, height, 1);
 
     if (presentation === 'screen') {
       const tilt = 0.32;
       mesh.rotation.set(-Math.PI / 2 + tilt, 0, 0);
-      mesh.position.set(0, height * 0.5 * Math.cos(tilt) + 0.02, 0.02);
+      mesh.position.set(0, (photoH / 2) * Math.cos(tilt) + 0.02, 0.02);
     } else {
+      // строго в плоскости плаката, чуть впереди — «ожившая картина»
       mesh.rotation.set(0, 0, 0);
-      mesh.position.set(0, cfg.offsetY ?? 0, 0.03);
+      mesh.position.set(0, cfg.offsetY ? cfg.offsetY * photoH : 0, 0.01);
     }
   };
   layout();
