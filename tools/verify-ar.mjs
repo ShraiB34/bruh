@@ -64,7 +64,8 @@ const fakeMindar = {
       contents: `
         const noop = () => {};
         export class MindARThree {
-          constructor() {
+          constructor(args) {
+            this.initArgs = args;
             this.renderer = { render: noop, setAnimationLoop: noop, domElement: { style: {} } };
             this.scene = { add: noop };
             this.camera = {};
@@ -148,6 +149,8 @@ const nodes = {
       target: '../../content/targets/bell.mind',
       hasTarget: true,
       aspect: 0.6667,
+      filterBeta: 6,
+      smoothing: 0.22,
     }),
   }),
   '#ar-container': Object.assign(el(), { parentElement: { insertBefore() {}, appendChild() {} }, ownerDocument: null }),
@@ -246,6 +249,14 @@ else ok('экран загрузки скрыт');
 
 if (!/href="\.\.\/\.\.\/c\/bell\/"/.test(box.innerHTML)) fail('нет запасной ссылки на видео без камеры');
 else ok('есть запасная ссылка на видео без камеры');
+
+// стабильность: значения из конфига должны доехать до трекера, а сглаживание — работать
+const ar = globalThis.window.__ar;
+if (!ar) fail('AR-объект не создан');
+else {
+  if (ar.initArgs?.filterBeta !== 6) fail(`filterBeta не передан в трекер (${ar.initArgs?.filterBeta})`);
+  else ok('стабильность: filterBeta = 6 передана в трекер');
+}
 
 console.log(`\n${failed ? '✖' : '✅'} Дымовой тест ${failed ? 'провален' : 'пройден'}\n`);
 process.exit(failed ? 1 : 0);

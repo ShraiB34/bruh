@@ -181,6 +181,7 @@ function arPage(it) {
     filterBeta: it.filterBeta,
     warmupTolerance: it.warmupTolerance,
     missTolerance: it.missTolerance,
+    smoothing: it.smoothing,
     hasTarget: it.hasTarget !== false,
   };
   return `${head({
@@ -447,6 +448,10 @@ function prepareItems() {
     const arCfg = site.ar || {};
     const presentation = it.presentation || arCfg.presentation;
     const fit = it.fit || arCfg.fit;
+    // стабильность: карточка → общие настройки → значения по умолчанию в вьюере
+    for (const key of ['filterMinCF', 'filterBeta', 'warmupTolerance', 'missTolerance', 'smoothing']) {
+      if (it[key] === undefined) it[key] = arCfg[key];
+    }
     it.presentation = presentation === 'screen' ? 'screen' : 'flat';
     it.fit = fit === 'contain' ? 'contain' : 'cover';
     it.hasTarget = exists(path.join(ROOT, 'content/targets', `${it.id}.mind`));

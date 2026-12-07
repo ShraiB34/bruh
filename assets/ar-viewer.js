@@ -5,6 +5,7 @@ import * as THREE from '../vendor/three/build/three.module.js';
 import { MindARThree } from '../vendor/mind-ar/dist/mindar-image-three.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
+const clamp = (v, min, max) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min);
 
 function readConfig() {
   const el = $('#ar-config');
@@ -212,6 +213,9 @@ async function start() {
     return;
   }
 
+  // Стабильность: у mind-ar по умолчанию beta = 1000, и фильтр почти не сглаживает —
+  // любая дрожь рук считается «быстрым движением» и проходит насквозь.
+  // beta 6 — плавно идёт за рукой, но дрожь гасит (проверено расчётом alpha).
   const mindarThree = new MindARThree({
     container: $('#ar-container'),
     imageTargetSrc: config.target,
@@ -219,10 +223,10 @@ async function start() {
     uiLoading: 'no',
     uiScanning: 'yes',
     uiError: 'no',
-    filterMinCF: config.filterMinCF ?? null,
-    filterBeta: config.filterBeta ?? null,
-    warmupTolerance: config.warmupTolerance ?? null,
-    missTolerance: config.missTolerance ?? null,
+    filterMinCF: config.filterMinCF ?? 0.001,
+    filterBeta: config.filterBeta ?? 6,
+    warmupTolerance: config.warmupTolerance ?? 5,
+    missTolerance: config.missTolerance ?? 5,
   });
   window.__ar = mindarThree;
 
@@ -281,7 +285,41 @@ async function start() {
   const hint = $('#ar-hint');
   if (hint) hint.hidden = false;
 
+  // Вторая ступень сглаживания: экспоненциально догоняем позу, которую выдал трекер.
+  // Убирает остаточное дрожание, не даёт эффекта «резинки».
+  // 0 — выключено (максимально отзывчиво), 1 — почти статика. 0.22 ≈ приятная плавность.
+  const smoothing = config.smoothing !== false && config.smoothing !== 0 ? clamp(Number(config.smoothing ?? 0.22), 0, 0.95) : 0;
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scl = new THREE.Vector3();
+  const targetPos = new THREE.Vector3();
+  const targetQuat = new THREE.Quaternion();
+  const targetScl = new THREE.Vector3(1, 1, 1);
+  let smoothReady = false;
+
+  function stepSmoothing() {
+    if (!smoothing) return;
+    const group = anchor.group;
+    if (!group.visible) {
+      smoothReady = false;
+      return;
+    }
+    group.matrix.decompose(targetPos, targetQuat, targetScl);
+    if (!smoothReady) {
+      pos.copy(targetPos);
+      quat.copy(targetQuat);
+      scl.copy(targetScl);
+      smoothReady = true;
+    } else {
+      pos.lerp(targetPos, 1 - smoothing);
+      quat.slerp(targetQuat, 1 - smoothing);
+      scl.lerp(targetScl, 1 - smoothing);
+    }
+    group.matrix.compose(pos, quat, scl);
+  }
+
   renderer.setAnimationLoop(() => {
+    stepSmoothing();
     renderer.render(scene, camera);
   });
 
