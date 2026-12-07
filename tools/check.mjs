@@ -92,10 +92,14 @@ if (dupes.length) error(`одно и то же фото используется
 // Проверка путей внутри JS-модулей: локальный import должен вести на существующий файл.
 // Именно такая опечатка в пути когда-то дала «вечную загрузку камеры» на телефоне.
 console.log('\n• код сайта (пути в import)');
-const MODULES = [
-  ...fs.globSync('assets/*.js').map((f) => f),
-  ...fs.globSync('vendor/mind-ar/dist/*.js').map((f) => f),
-];
+const MODULES = [];
+for (const dir of ['assets', 'vendor/mind-ar/dist']) {
+  const abs = path.join(ROOT, dir);
+  if (!exists(abs)) continue;
+  for (const name of fs.readdirSync(abs)) {
+    if (name.endsWith('.js')) MODULES.push(path.posix.join(dir, name));
+  }
+}
 for (const file of MODULES) {
   const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
   const specs = [...src.matchAll(/(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
