@@ -105,6 +105,13 @@ function buildVideoPlane(anchor, cfg) {
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.generateMipmaps = false;
+  // ВАЖНО: видео уже в sRGB, а рендерер (mind-ar) выдаёт кадр тоже в sRGB.
+  // Если пометить текстуру как линейную, three применит лишнее linear→sRGB:
+  // тени выцветают, и в них вылезает зелёный шум сжатия — заметнее всего в начале,
+  // на тёмном костюме. Помечаем текстуру как sRGB: декод sRGB→linear и обратный
+  // энкод гасят друг друга, картинка выходит ровно как в исходном видео.
+  if (THREE.sRGBEncoding !== undefined) texture.encoding = THREE.sRGBEncoding;
+  else if (THREE.SRGBColorSpace !== undefined) texture.colorSpace = THREE.SRGBColorSpace;
 
   const material = new THREE.MeshBasicMaterial({
     map: texture,
@@ -178,7 +185,7 @@ function buildVideoPlane(anchor, cfg) {
 
   anchor.group.add(mesh);
 
-  return { video, mesh };
+  return { video, mesh, layout };
 }
 
 async function start() {
@@ -232,7 +239,7 @@ async function start() {
 
   const { renderer, scene, camera } = mindarThree;
   const anchor = mindarThree.addAnchor(0);
-  const { video, mesh } = buildVideoPlane(anchor, config);
+  const { video, mesh, layout } = buildVideoPlane(anchor, config);
 
   let playing = false;
 
@@ -260,9 +267,29 @@ async function start() {
     }
   };
 
+  // Видео показываем только когда готов первый кадр: до этого текстура пустая,
+  // и вместо картинки видна серая/зеленоватая плашка.
+  let firstFrame = false;
+  const revealWhenReady = () => {
+    if (firstFrame) {
+      mesh.visible = true;
+      return;
+    }
+    mesh.visible = false;
+    const done = () => {
+      firstFrame = true;
+      mesh.visible = anchor.visible;
+      layout();
+    };
+    // первый реально декодированный кадр — самый надёжный момент
+    if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(done);
+    else video.addEventListener('loadeddata', done, { once: true });
+  };
+  video.addEventListener('playing', () => revealWhenReady(), { once: true });
+
   anchor.onTargetFound = () => {
     setStatus(true);
-    mesh.visible = true;
+    revealWhenReady();
     if (!playing) play();
     else video.play().catch(() => {});
   };
