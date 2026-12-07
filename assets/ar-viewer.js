@@ -1,8 +1,8 @@
 // AR-вьюер: камера -> распознавание фото -> видео «в воздухе» над фото.
 // Библиотеки лежат локально в vendor/, внешний CDN не нужен.
 // Пути относительные — работают и в корне домена, и в подпапке.
-import * as THREE from '../../../vendor/three/build/three.module.js';
-import { MindARThree } from '../../../vendor/mind-ar/dist/mindar-image-three.js';
+import * as THREE from '../vendor/three/build/three.module.js';
+import { MindARThree } from '../vendor/mind-ar/dist/mindar-image-three.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
