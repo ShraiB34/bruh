@@ -35,6 +35,9 @@ jobs:
       - name: Проверка контента
         run: npm run check
 
+      - name: Дымовой тест AR-кода
+        run: npm run verify:ar
+
       - name: Сборка сайта (страницы, QR, AR-метки)
         run: npm run build
         env:
