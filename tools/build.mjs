@@ -175,6 +175,7 @@ function arPage(it) {
     videoAspect: it.videoAspect || 0,
     scale: it.scale,
     presentation: it.presentation || 'flat',
+    fit: it.fit || 'cover',
     offsetY: it.offsetY,
     filterMinCF: it.filterMinCF,
     filterBeta: it.filterBeta,
@@ -441,7 +442,13 @@ function prepareItems() {
       it.videoH = size?.height;
       it.videoSize = fs.statSync(videoPath).size;
     }
-    it.presentation = it.presentation === 'flat' ? 'flat' : 'screen';
+    // как видео ложится на фото: карточка важнее общих настроек в ar.config.yml.
+    // по умолчанию — плашмя, «ожившая картина»; 'screen' — только если явно попросили.
+    const arCfg = site.ar || {};
+    const presentation = it.presentation || arCfg.presentation;
+    const fit = it.fit || arCfg.fit;
+    it.presentation = presentation === 'screen' ? 'screen' : 'flat';
+    it.fit = fit === 'contain' ? 'contain' : 'cover';
     it.hasTarget = exists(path.join(ROOT, 'content/targets', `${it.id}.mind`));
   }
 }
