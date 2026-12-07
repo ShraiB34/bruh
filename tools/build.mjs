@@ -223,7 +223,25 @@ function arPage(it) {
   <div id="ar-message" class="ar-message" role="alert"></div>
   <div id="ar-loading" class="ar-message show"><div class="ar-message-card"><h2>Запускаем камеру</h2><p>Разрешите доступ к камере — это требуется для AR.</p></div></div>
 
-  <script>window.AR_AUTO_REDIRECT = ${mode === 'ar' ? 'false' : 'true'};</script>
+  <script>
+window.AR_AUTO_REDIRECT = ${mode === 'ar' ? 'false' : 'true'};
+// Страховка: если скрипт AR не загрузился или упал до старта камеры,
+// экран «Запускаем камеру» не должен висеть вечно.
+setTimeout(function () {
+  if (window.__ar) return;
+  var box = document.getElementById('ar-message');
+  if (!box || box.classList.contains('show')) return;
+  var id = ${JSON.stringify(it.id)};
+  box.innerHTML = '<div class="ar-message-card"><h2>AR не загрузился</h2>' +
+    '<p>Страница не смогла загрузить свои файлы — обычно это слабая связь. Проверьте интернет и перезагрузите страницу.</p>' +
+    '<button class="btn btn-accent btn-block" type="button" onclick="location.reload()">Перезагрузить</button>' +
+    '<a class="btn btn-ghost btn-block" href="../../c/' + encodeURIComponent(id) + '/">Открыть видео без камеры</a>' +
+    '<a class="btn btn-ghost btn-block" href="../../">Все карточки</a></div>';
+  box.classList.add('show');
+  var loading = document.getElementById('ar-loading');
+  if (loading) loading.classList.add('hidden');
+}, 12000);
+</script>
   <script type="module" src="${p}assets/ar-viewer.js?v=${ASSET_VERSION}"></script>
 </body>
 </html>

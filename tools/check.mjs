@@ -89,6 +89,23 @@ const photos = items.map((i) => i.photo).filter(Boolean);
 const dupes = photos.filter((p, idx) => photos.indexOf(p) !== idx);
 if (dupes.length) error(`одно и то же фото используется в нескольких карточках: ${[...new Set(dupes)].join(', ')}`);
 
+// Проверка путей внутри JS-модулей: локальный import должен вести на существующий файл.
+// Именно такая опечатка в пути когда-то дала «вечную загрузку камеры» на телефоне.
+console.log('\n• код сайта (пути в import)');
+const MODULES = [
+  ...fs.globSync('assets/*.js').map((f) => f),
+  ...fs.globSync('vendor/mind-ar/dist/*.js').map((f) => f),
+];
+for (const file of MODULES) {
+  const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
+  const specs = [...src.matchAll(/(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
+  for (const spec of new Set(specs)) {
+    const target = path.resolve(path.dirname(path.join(ROOT, file)), spec);
+    if (!exists(target)) error(`${file}: путь «${spec}» ведёт на несуществующий файл (${path.relative(ROOT, target)})`);
+  }
+}
+if (!errors) ok(`импорты в ${MODULES.length} модулях разрешаются`);
+
 console.log(`\n📊 Всего медиа: ${humanSize(totalBytes)}`);
 if (totalBytes > 900 * 1024 * 1024) warn('репозиторий близок к рекомендуемому лимиту GitHub (~1 ГБ)');
 
