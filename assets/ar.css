@@ -488,3 +488,49 @@ body.ar-page {
   .qr-card code { color: #444; }
   .qr-card canvas { width: 60mm; }
 }
+
+/* ── Закреплённый просмотр: видео на весь экран без камеры ─────────────── */
+
+.btn-pin {
+  white-space: nowrap;
+  font-size: 14px;
+  padding: 10px 16px;
+}
+
+.ar-pinned {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ar-pinned[hidden] { display: none; }
+
+.ar-pinned video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+
+.ar-pinned-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 16px calc(20px + env(safe-area-inset-bottom));
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0));
+}
+
+/* Постоянные элементы интерфейса AR прячем, пока видео закреплено */
+body.ar-is-pinned .ar-topbar,
+body.ar-is-pinned .ar-hud { display: none; }

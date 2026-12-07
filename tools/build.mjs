@@ -208,6 +208,7 @@ function arPage(it) {
       <p id="ar-hint" hidden>Держите фото в кадре · тап — пауза</p>
     </div>
     <div class="ar-hud-actions">
+      <button class="btn btn-accent btn-pin" id="ar-pin" type="button" hidden>📌 Закрепить</button>
       <button class="icon-btn" id="ar-unmute" type="button" aria-label="Включить звук" hidden>🔇</button>
     </div>
   </div>
@@ -219,6 +220,15 @@ function arPage(it) {
       <img class="ar-ref" src="${p}${it.photo}" alt="Фото-метка">
       <p class="ar-tip">Свет должен падать на фото спереди, без бликов. Держите телефон неподвижно 1–2 секунды.</p>
       <button class="btn btn-accent btn-block" id="ar-help-close" type="button">Понятно</button>
+    </div>
+  </div>
+
+  <div id="ar-pinned" class="ar-pinned" hidden>
+    <video id="ar-pinned-video" playsinline webkit-playsinline preload="auto"></video>
+    <div class="ar-pinned-bar">
+      <button class="icon-btn" id="ar-pinned-close" type="button" aria-label="Вернуться к камере">✕</button>
+      <button class="btn btn-accent" id="ar-pinned-back" type="button">← К камере</button>
+      <button class="icon-btn" id="ar-pinned-sound" type="button" aria-label="Включить звук">🔊</button>
     </div>
   </div>
 

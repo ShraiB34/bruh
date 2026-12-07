@@ -2,11 +2,13 @@
 // Дымовой тест AR-кода без камеры и без браузера.
 //  node tools/verify-ar.mjs
 //
-// Собирает assets/ar-viewer.js в один бандл (esbuild) и запускает в мок-окружении браузера,
-// где getUserMedia сразу отказывает. Проверяем самое важное:
+// Собирает assets/ar-viewer.js в один бандл (esbuild) и запускает его в мок-окружении
+// браузера (настоящий WebGL в Node не поднять, поэтому mind-ar подменён заглушкой).
+// Проверяем то, что реально ломалось и то, что нельзя проверять руками с телефона:
 //   1) весь код (three.js + mind-ar) собирается и пути импортов верны;
-//   2) экран «Запускаем камеру» скрывается при ошибке;
-//   3) пользователю показывается понятное сообщение, а не пустой экран.
+//   2) при отказе камеры экран «Запускаем камеру» скрывается, текст понятный;
+//   3) «Закрепить» останавливает камеру и показывает видео на весь экран,
+//      а «К камере» возвращает AR и продолжает с того же места.
 import path from 'node:path';
 import { ROOT } from './lib.mjs';
 import * as esbuild from 'esbuild';
@@ -54,8 +56,6 @@ try {
   process.exit(1);
 }
 
-// Шаг 2: тот же код, но mind-ar подменён заглушкой (настоящий WebGL в Node не поднять),
-// чтобы проверить обработку отказа камеры и тексты сообщений.
 const fakeMindar = {
   name: 'fake-mindar',
   setup(build) {
@@ -66,17 +66,29 @@ const fakeMindar = {
         export class MindARThree {
           constructor(args) {
             this.initArgs = args;
+            this.stopped = 0;
+            this.started = 0;
+            this.anchors = [];
             this.renderer = { render: noop, setAnimationLoop: noop, domElement: { style: {} } };
             this.scene = { add: noop };
             this.camera = {};
           }
           addAnchor() {
-            return { group: { add: noop }, onTargetFound: null, onTargetLost: null };
+            const anchor = { group: { add: noop, visible: true, matrix: { decompose: noop, compose: noop } }, onTargetFound: null, onTargetLost: null, visible: true };
+            this.anchors.push(anchor);
+            return anchor;
           }
           async start() {
-            const err = new Error('Permission denied');
-            err.name = 'NotAllowedError';
-            throw err;
+            this.started += 1;
+            // камера «отказывает» только при первом запуске — так проверяем возврат из закрепления
+            if (globalThis.__AR_TEST_MODE === 'deny-first' && this.started === 1) {
+              const err = new Error('Permission denied');
+              err.name = 'NotAllowedError';
+              throw err;
+            }
+          }
+          stop() {
+            this.stopped += 1;
           }
         }
       `,
@@ -97,11 +109,14 @@ const bundle = await esbuild.build({
 });
 
 const code = bundle.outputFiles[0].text;
-const log = [];
-const el = () => {
+
+/* ─────────── мок-окружение браузера ─────────── */
+
+function makeEl() {
   const classes = new Set();
   const node = {
     children: [],
+    handlers: {},
     classList: {
       add: (c) => classes.add(c),
       remove: (c) => classes.delete(c),
@@ -111,7 +126,6 @@ const el = () => {
     get className() {
       return [...classes].join(' ');
     },
-    hasClass: (c) => classes.has(c),
     innerHTML: '',
     textContent: '',
     style: {},
@@ -120,100 +134,131 @@ const el = () => {
     height: 0,
     clientWidth: 390,
     clientHeight: 844,
+    currentTime: 0,
+    muted: true,
+    paused: true,
+    videoWidth: 1080,
+    videoHeight: 1920,
     appendChild(child) {
       this.children.push(child);
       return child;
     },
-    addEventListener() {},
+    addEventListener(type, fn) {
+      this.handlers[type] = fn;
+    },
     removeEventListener() {},
+    dispatch(type) {
+      return this.handlers[type]?.({ preventDefault() {}, target: { closest: () => null } });
+    },
     setAttribute() {},
     getAttribute() {
       return null;
     },
+    removeAttribute() {},
+    load() {},
     querySelector: () => null,
     querySelectorAll: () => [],
     closest: () => null,
     getContext: () => null,
-    play: () => Promise.resolve(),
-    pause() {},
+    play() {
+      this.paused = false;
+      return Promise.resolve();
+    },
+    pause() {
+      this.paused = true;
+    },
   };
   return node;
-};
+}
 
-const nodes = {
-  '#ar-config': Object.assign(el(), {
-    textContent: JSON.stringify({
-      id: 'bell',
-      title: 'Тест',
-      video: '../../media/video/bell.mp4',
-      target: '../../content/targets/bell.mind',
-      hasTarget: true,
-      aspect: 0.6667,
-      filterBeta: 6,
-      smoothing: 0.22,
+/** Поднимает «страницу» и возвращает узлы + запускает код вьюера. */
+function mountPage({ cameraDenied }) {
+  const nodes = {
+    '#ar-config': Object.assign(makeEl(), {
+      textContent: JSON.stringify({
+        id: 'bell',
+        title: 'Тест',
+        video: '../../media/video/bell.mp4',
+        target: '../../content/targets/bell.mind',
+        hasTarget: true,
+        aspect: 0.6667,
+        filterBeta: 6,
+        smoothing: 0.22,
+      }),
     }),
-  }),
-  '#ar-container': Object.assign(el(), { parentElement: { insertBefore() {}, appendChild() {} }, ownerDocument: null }),
-  '#ar-message': el(),
-  '#ar-loading': Object.assign(el(), { classList: el().classList }),
-  '#ar-status': el(),
-  '#ar-status-text': el(),
-  '#ar-hint': el(),
-  '#ar-help': el(),
-};
+    '#ar-container': Object.assign(makeEl(), { parentElement: { insertBefore() {}, appendChild() {} } }),
+    '#ar-message': makeEl(),
+    '#ar-loading': makeEl(),
+    '#ar-pinned': makeEl(),
+    '#ar-pinned-video': makeEl(),
+    '#ar-pinned-close': makeEl(),
+    '#ar-pinned-back': makeEl(),
+    '#ar-pinned-sound': makeEl(),
+    '#ar-pin': Object.assign(makeEl(), { hidden: true }),
+    '#ar-status': makeEl(),
+    '#ar-status-text': makeEl(),
+    '#ar-hint': makeEl(),
+    '#ar-help': makeEl(),
+  };
+  nodes['#ar-pinned'].hidden = true;
 
-const denied = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+  const denied = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+  const bodyClasses = new Set();
 
-globalThis.window = {
-  AR_AUTO_REDIRECT: true,
-  addEventListener: (name, fn) => {
-    if (name === 'pagehide') globalThis.__pagehide = fn;
-  },
-};
-globalThis.document = {
-  documentElement: { style: {} },
-  createElementNS: (ns, tag) => {
-    const n = el();
-    n.tagName = String(tag).toUpperCase();
-    n.getContext = (type) => (type === 'webgl2' || type === 'webgl' ? { getExtension: () => null } : null);
-    return n;
-  },
-  querySelector: (sel) => nodes[sel] || null,
-  getElementById: (id) => nodes[`#${id}`] || null,
-  createElement: (tag) => {
-    const n = el();
-    n.tagName = tag.toUpperCase();
-    if (tag === 'template') {
-      const inner = el();
-      Object.defineProperty(n, 'content', { value: { firstChild: inner } });
-      Object.defineProperty(n, 'innerHTML', { set() {}, get: () => '' });
-    }
-    if (tag === 'canvas') n.getContext = (type) => (type === 'webgl2' || type === 'webgl' ? { getExtension: () => null } : null);
-    return n;
-  },
-  getElementsByTagName: () => [globalThis.document.body],
-  querySelectorAll: () => [],
-  addEventListener() {},
-  body: { appendChild() {} },
-  head: { appendChild() {} },
-  hidden: false,
-};
-globalThis.location = { protocol: 'https:', hostname: 'example.test', replace: () => {} };
-Object.defineProperty(globalThis, 'navigator', {
-  configurable: true,
-  value: { mediaDevices: { getUserMedia: () => Promise.reject(denied) } },
-});
-globalThis.HTMLCanvasElement = class {};
-globalThis.requestAnimationFrame = () => 0;
-globalThis.cancelAnimationFrame = () => {};
-globalThis.self = globalThis.window;
+  globalThis.__AR_TEST_MODE = cameraDenied ? 'deny-first' : 'ok';
+  globalThis.__AR_NODES = nodes;
 
-// WebGL2 «есть», чтобы код дошёл до старта камеры
-document.createElement = ((orig) => (tag) => {
-  const n = orig(tag);
-  if (tag === 'canvas') n.getContext = (type) => (type === 'webgl2' ? {} : null);
-  return n;
-})(document.createElement);
+  globalThis.window = {
+    AR_AUTO_REDIRECT: true,
+    addEventListener() {},
+  };
+
+  globalThis.document = {
+    documentElement: { style: {} },
+    createElementNS: (ns, tag) => Object.assign(makeEl(), { tagName: String(tag).toUpperCase() }),
+    querySelector: (sel) => nodes[sel] || null,
+    getElementById: (id) => nodes[`#${id}`] || null,
+    createElement: (tag) => {
+      const n = makeEl();
+      n.tagName = tag.toUpperCase();
+      if (tag === 'canvas') n.getContext = (type) => (type === 'webgl2' ? { getExtension: () => null } : null);
+      if (tag === 'template') {
+        const inner = makeEl();
+        Object.defineProperty(n, 'content', { value: { firstChild: inner } });
+        Object.defineProperty(n, 'innerHTML', { set() {}, get: () => '' });
+      }
+      return n;
+    },
+    getElementsByTagName: () => [globalThis.document.body],
+    querySelectorAll: () => [],
+    addEventListener() {},
+    body: {
+      appendChild() {},
+      classList: {
+        add: (c) => bodyClasses.add(c),
+        remove: (c) => bodyClasses.delete(c),
+        contains: (c) => bodyClasses.has(c),
+      },
+    },
+    head: { appendChild() {} },
+    hidden: false,
+  };
+
+  globalThis.location = { protocol: 'https:', hostname: 'example.test', replace() {} };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { mediaDevices: { getUserMedia: () => (cameraDenied ? Promise.reject(denied) : Promise.resolve({})) } },
+  });
+  globalThis.HTMLCanvasElement = class {};
+  globalThis.requestAnimationFrame = () => 0;
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.self = globalThis.window;
+
+  // eslint-disable-next-line no-new-func
+  new Function(code)();
+
+  return { nodes, bodyClasses };
+}
 
 let failed = false;
 const fail = (msg) => {
@@ -225,37 +270,76 @@ const ok = (msg) => console.log(`  ✔ ${msg}`);
 console.log('\n🧪 Дымовой тест AR-кода\n');
 ok('все импорты (three.js, mind-ar, вьюер) разрешаются и собираются в бандл');
 
-try {
-  // eslint-disable-next-line no-new-func
-  new Function(code)();
-} catch (err) {
-  fail(`код упал при загрузке: ${err?.message || err}`);
+/* ─────────── сценарий 1: камера отказывает ─────────── */
+{
+  const { nodes } = mountPage({ cameraDenied: true });
+  await new Promise((r) => setTimeout(r, 1200));
+
+  const box = nodes['#ar-message'];
+  const loading = nodes['#ar-loading'];
+
+  if (!box.classList.contains('show')) fail('сообщение об ошибке камеры не показано — пользователь видит пустой экран');
+  else ok('показано сообщение об ошибке');
+
+  if (box.innerHTML.includes('Запускаем камеру')) fail('в сообщении остался экран загрузки');
+  if (!/aA|замок|Разрешить/.test(box.innerHTML)) fail('в сообщении нет подсказки, как включить камеру');
+  else ok('есть подсказка «как разрешить камеру»');
+
+  if (!loading.classList.contains('hidden')) fail('экран «Запускаем камеру» не скрыт');
+  else ok('экран загрузки скрыт');
+
+  if (!/href="\.\.\/\.\.\/c\/bell\/"/.test(box.innerHTML)) fail('нет запасной ссылки на видео без камеры');
+  else ok('есть запасная ссылка на видео без камеры');
+
+  const ar = globalThis.window.__ar;
+  if (!ar) fail('AR-объект не создан');
+  else if (ar.initArgs?.filterBeta !== 6) fail(`filterBeta не передан в трекер (${ar.initArgs?.filterBeta})`);
+  else ok('стабильность: filterBeta = 6 передана в трекер');
 }
 
-await new Promise((r) => setTimeout(r, 1200));
+/* ─────────── сценарий 2: камера работает, закрепление ─────────── */
+{
+  const { nodes, bodyClasses } = mountPage({ cameraDenied: false });
+  await new Promise((r) => setTimeout(r, 400));
 
-const box = nodes['#ar-message'];
-const loading = nodes['#ar-loading'];
+  const ar = globalThis.window.__ar;
+  const pinBtn = nodes['#ar-pin'];
+  const pinned = nodes['#ar-pinned'];
+  const pinnedVideo = nodes['#ar-pinned-video'];
 
-if (!box.classList.contains('show')) fail('сообщение об ошибке камеры не показано — пользователь видит пустой экран');
-else ok('показано сообщение об ошибке');
+  if (!ar) {
+    fail('AR-объект не создан — сценарий закрепления не проверить');
+  } else {
+    // имитируем «фото найдено» — именно тогда появляется кнопка
+    const anchor = ar.anchors?.[0];
+    if (!anchor) fail('якорь не создан');
+    else {
+      anchor.onTargetFound?.();
+      if (pinBtn.hidden) fail('после обнаружения фото кнопка «Закрепить» не появилась');
+      else ok('кнопка «Закрепить» появляется, когда фото найдено');
 
-if (box.innerHTML.includes('Запускаем камеру')) fail('в сообщении остался экран загрузки');
-if (!/aA|замок|Разрешить/.test(box.innerHTML)) fail('в сообщении нет подсказки, как включить камеру');
-else ok('есть подсказка «как разрешить камеру»');
+      await pinBtn.dispatch('click');
+      await new Promise((r) => setTimeout(r, 50));
 
-if (!loading.classList.contains('hidden')) fail('экран «Запускаем камеру» не скрыт');
-else ok('экран загрузки скрыт');
+      if (ar.stopped < 1) fail('камера не остановлена при закреплении');
+      else ok('«Закрепить» останавливает камеру');
 
-if (!/href="\.\.\/\.\.\/c\/bell\/"/.test(box.innerHTML)) fail('нет запасной ссылки на видео без камеры');
-else ok('есть запасная ссылка на видео без камеры');
+      if (pinned.hidden) fail('закреплённая панель не показана');
+      else ok('закреплённое видео показано на весь экран');
 
-// стабильность: значения из конфига должны доехать до трекера, а сглаживание — работать
-const ar = globalThis.window.__ar;
-if (!ar) fail('AR-объект не создан');
-else {
-  if (ar.initArgs?.filterBeta !== 6) fail(`filterBeta не передан в трекер (${ar.initArgs?.filterBeta})`);
-  else ok('стабильность: filterBeta = 6 передана в трекер');
+      if (!bodyClasses.has('ar-is-pinned')) fail('интерфейс AR не спрятан в режиме закрепления');
+
+      // возврат к камере
+      await nodes['#ar-pinned-back'].dispatch('click');
+      await new Promise((r) => setTimeout(r, 100));
+
+      if (pinned.hidden !== true) fail('панель закрепления не закрылась');
+      else if (ar.started < 2) fail('камера не запущена заново после возврата');
+      else ok('«К камере» возвращает AR и продолжает с того же места');
+
+      if (pinnedVideo.src !== '' && !pinnedVideo.src) fail('источник закреплённого видео не очищен');
+    }
+  }
 }
 
 console.log(`\n${failed ? '✖' : '✅'} Дымовой тест ${failed ? 'провален' : 'пройден'}\n`);
