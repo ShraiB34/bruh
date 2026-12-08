@@ -243,6 +243,63 @@ async function start() {
 
   let playing = false;
 
+  // ── Фоновая музыка ────────────────────────────────────────────────────
+  // Отдельный <audio>, а не дорожка внутри видео: так её легко приглушить,
+  // плавно ввести и зациклить независимо от длины ролика.
+  const musicVolume = clamp(Number(config.musicVolume ?? 0.08), 0, 1);
+  const musicFade = clamp(Number(config.musicFade ?? 1.5), 0, 10) * 1000;
+  const music = config.music ? new Audio(config.music) : null;
+  let musicOn = false;
+  let musicTimer = null;
+
+  /** Плавно поднять громкость музыки от 0 до рабочей. */
+  const fadeInMusic = () => {
+    if (!music || musicOn) return;
+    musicOn = true;
+    music.volume = 0;
+    music.currentTime = music.currentTime || 0;
+    music.play().catch((err) => {
+      // автозапуск звука запрещён без действия пользователя — включим по первому тапу
+      console.info('музыка ждёт касания экрана', err?.name);
+      musicOn = false;
+    });
+    const started = Date.now();
+    clearInterval(musicTimer);
+    musicTimer = setInterval(() => {
+      const k = Math.min(1, (Date.now() - started) / musicFade);
+      music.volume = musicVolume * k;
+      if (k >= 1) clearInterval(musicTimer);
+    }, 40);
+  };
+
+  /** Плавно убрать музыку и остановить. */
+  const fadeOutMusic = () => {
+    if (!music || !musicOn) return;
+    clearInterval(musicTimer);
+    const from = music.volume;
+    const started = Date.now();
+    musicTimer = setInterval(() => {
+      const k = Math.min(1, (Date.now() - started) / (musicFade * 0.8));
+      music.volume = from * (1 - k);
+      if (k >= 1) {
+        clearInterval(musicTimer);
+        music.pause();
+        musicOn = false;
+      }
+    }, 40);
+  };
+
+  if (music) {
+    music.loop = true;
+    music.preload = 'auto';
+    music.volume = 0;
+    // перезапуск после сворачивания страницы
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) fadeOutMusic();
+      else if (anchor.visible) fadeInMusic();
+    });
+  }
+
   const play = async () => {
     try {
       await video.play();
@@ -290,6 +347,7 @@ async function start() {
   anchor.onTargetFound = () => {
     setStatus(true);
     showPinButton(true);
+    fadeInMusic();
     revealWhenReady();
     if (!playing) play();
     else video.play().catch(() => {});
@@ -298,6 +356,7 @@ async function start() {
   anchor.onTargetLost = () => {
     setStatus(false);
     showPinButton(false);
+    fadeOutMusic();
     mesh.visible = false;
     video.pause();
   };
@@ -445,6 +504,7 @@ async function start() {
     if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(resume);
     else video.addEventListener('loadeddata', resume, { once: true });
     video.play().catch(() => {});
+    if (!anchor.visible) fadeOutMusic();
   };
 
   pinBtn?.addEventListener('click', pin);
@@ -476,6 +536,8 @@ async function start() {
   // тап по экрану — пауза/воспроизведение
   $('#ar-container')?.addEventListener('click', (ev) => {
     if (ev.target.closest('button, a')) return;
+    // браузеры не дают запустить звук до касания — первый тап включает музыку
+    if (music && !musicOn && anchor.visible) fadeInMusic();
     if (video.paused) video.play().catch(() => {});
     else video.pause();
   });

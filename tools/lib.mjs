@@ -35,6 +35,8 @@ export function normalizeItem(it) {
     video: it.video ? toPosix(it.video) : '',
     poster: it.poster ? toPosix(it.poster) : '',
     audio: it.audio === true,
+    music: it.music ? toPosix(it.music) : '',
+    musicVolume: typeof it.musicVolume === 'number' ? it.musicVolume : null,
     loop: it.loop === true,
     url: it.url || '',
     align: it.align || 'center',

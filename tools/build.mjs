@@ -183,6 +183,9 @@ function arPage(it) {
     warmupTolerance: it.warmupTolerance,
     missTolerance: it.missTolerance,
     smoothing: it.smoothing,
+    music: it.music ? `${p}${it.music}` : '',
+    musicVolume: it.musicVolume ?? null,
+    musicFade: it.musicFade ?? null,
     hasTarget: it.hasTarget !== false,
   };
   return `${head({
@@ -463,6 +466,11 @@ function prepareItems() {
     for (const key of ['filterMinCF', 'filterBeta', 'warmupTolerance', 'missTolerance', 'smoothing']) {
       if (it[key] === undefined) it[key] = arCfg[key];
     }
+    // музыка: карточка → общие настройки
+    const musicCfg = site.music || {};
+    if (!it.music && musicCfg.file) it.music = musicCfg.file;
+    if (it.musicVolume === null || it.musicVolume === undefined) it.musicVolume = musicCfg.volume;
+    it.musicFade = musicCfg.fade;
     it.presentation = presentation === 'screen' ? 'screen' : 'flat';
     it.fit = fit === 'contain' ? 'contain' : 'cover';
     it.hasTarget = exists(path.join(ROOT, 'content/targets', `${it.id}.mind`));
