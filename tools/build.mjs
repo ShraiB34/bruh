@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ROOT, readConfig, itemUrl, ensureDir, copyFile, exists, humanSize, escapeHtml } from './lib.mjs';
-import { imageSize, videoSize } from './media.mjs';
+import { imageSize, videoSize, hasAudibleTrack } from './media.mjs';
 import { qrSvg } from './qr.mjs';
 import { buildTarget } from './build-target.mjs';
 
@@ -274,12 +274,17 @@ ${topbar(depth)}
   <div class="card-hero">
     ${
       it.video
-        ? `<video src="${p}${it.video}" ${it.poster ? `poster="${p}${it.poster}"` : ''} controls playsinline preload="metadata" ${it.loop ? 'loop' : ''}></video>`
+        ? `<video src="${p}${it.video}" ${it.poster ? `poster="${p}${it.poster}"` : ''} controls playsinline preload="metadata" ${it.loop ? 'loop' : ''} data-has-voice="${it.hasVoice ? '1' : '0'}"></video>`
         : `<img class="hero-photo" src="${p}${it.photo}" alt="${escapeHtml(it.title)}">`
     }
     <div class="card-hero-body">
       <h1>${escapeHtml(it.title)}</h1>
       <p>${escapeHtml(it.caption)}</p>
+      ${
+        it.video && it.hasVoice === false
+          ? `<p class="warn-silent">⚠️ Это видео пока без озвучки — играет только музыка. Скажите, если нужно записать голос.</p>`
+          : ''
+      }
       <div class="row">
         <a class="btn btn-accent" href="${p}ar/${it.id}/">Смотреть в AR</a>
         ${it.url ? `<a class="btn" href="${escapeHtml(it.url)}" rel="noopener" target="_blank">Оригинал</a>` : ''}
@@ -456,6 +461,8 @@ function prepareItems() {
       it.videoW = size?.width;
       it.videoH = size?.height;
       it.videoSize = fs.statSync(videoPath).size;
+      // есть ли в ролике настоящий звук (у части видео дорожка пустая — тишина)
+      it.hasVoice = hasAudibleTrack(videoPath);
     }
     // как видео ложится на фото: карточка важнее общих настроек в ar.config.yml.
     // по умолчанию — плашмя, «ожившая картина»; 'screen' — только если явно попросили.

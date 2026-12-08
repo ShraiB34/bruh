@@ -550,3 +550,13 @@ body.ar-is-pinned .ar-hud { display: none; }
 .music-card audio { width: 100%; margin-top: 10px; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
+
+.warn-silent {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  color: #ffd8a8;
+  background: rgba(255, 168, 76, 0.12);
+  border: 1px solid rgba(255, 168, 76, 0.3);
+}

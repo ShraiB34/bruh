@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 
 /** Размер JPEG/PNG без внешних зависимостей. */
 export function imageSize(file) {
@@ -51,4 +53,42 @@ export function videoSize(file) {
     if (fd) fs.closeSync(fd);
   }
   return null;
+}
+
+/**
+ * Есть ли в ролике настоящий звук.
+ * У части загруженных видео дорожка формально есть, но содержит тишину (−91 дБ):
+ * если считать её «озвучкой», карточка будет молчать без предупреждения.
+ * Пиковую амплитуду меряем ffmpeg'ом; если его нет — считаем, что звук есть.
+ */
+export function hasAudibleTrack(file) {
+  let ffmpeg = null;
+  try {
+    ffmpeg = createRequire(import.meta.url)('@ffmpeg-installer/ffmpeg').path;
+  } catch {
+    try {
+      ffmpeg = createRequire(import.meta.url)('ffmpeg-static');
+    } catch {
+      return true; // нечем проверить — не трогаем звук
+    }
+  }
+  try {
+    // этот билд ffmpeg печатает volumedetect в stdout, поэтому склеиваем потоки
+    const out = execFileSync('/bin/sh', [
+      '-c',
+      `"${ffmpeg}" -hide_banner -v info -i "${file}" -map 0:a:0? -af volumedetect -f null - 2>&1`,
+    ], { encoding: 'utf8' });
+    const max = parseMaxVolume(out);
+    if (!Number.isFinite(max)) return false; // звуковой дорожки нет вовсе
+    return max > -50; // −91 дБ — это цифровая тишина
+  } catch (err) {
+    const out = String(err.stdout || '') + String(err.stderr || '');
+    const max = parseMaxVolume(out);
+    return Number.isFinite(max) ? max > -50 : false;
+  }
+}
+
+function parseMaxVolume(text) {
+  const m = String(text).match(/max_volume:\s*(-?\d+\.?\d*)\s*dB/);
+  return m ? Number(m[1]) : -Infinity;
 }
