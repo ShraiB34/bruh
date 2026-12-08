@@ -157,17 +157,24 @@ const SR = 44100;
 const parts = [];
 const seqLabels = [];
 plan.forEach((p, i) => {
-  const speech = p.room; // ровно столько места даём речи
-  const blockLen = Math.max(speech + 0.05, p.window);
-  const silenceSamples = Math.max(0, Math.ceil((blockLen - speech) * SR));
-  // afade на 25 мс убирает щелчок, если atrim всё-таки пришёлся на звук
+  // Сколько звука реально есть в файле после обрезки тишины и ускорения.
+  const real = Math.max(0.05, p.speech / p.tempo);
+  // Сколько места даём этой фразе: весь блок (окно до следующей).
+  const blockLen = Math.max(p.window, 0.3);
+  // afade на 25 мс убирает щелчок, если atrim всё-таки пришёлся на звук.
+  const fadeAt = Math.max(0, real - 0.025);
+  // apad pad_len — запас в сэмплах заведомо больше нужного;
+  // финальную длину задаёт atrim=0:blockLen, поэтому блок ВСЕГДА равен окну.
+  // (Раньше здесь считалась разница blockLen-речь, и если речь была короче
+  //  окна, блок получался короче — звуковая дорожка «сжималась» и обрывалась.)
+  const padSamples = Math.ceil(blockLen * SR) + SR;
   parts.push(
     `[${i + 1}:a]volume=${p.gain.toFixed(2)}dB,` +
       `atrim=start=${p.lead.toFixed(3)},asetpts=N/SR/TB,` +
       `atempo=${p.tempo.toFixed(4)},aresample=${SR},` +
       `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono,` +
-      `atrim=0:${speech.toFixed(3)},afade=t=out:st=${Math.max(0, speech - 0.025).toFixed(3)}:d=0.025,` +
-      `apad=pad_len=${silenceSamples},atrim=0:${blockLen.toFixed(3)}[s${i}]`,
+      `atrim=0:${real.toFixed(3)},afade=t=out:st=${fadeAt.toFixed(3)}:d=0.025,` +
+      `apad=pad_len=${padSamples},atrim=0:${blockLen.toFixed(3)}[s${i}]`,
   );
   seqLabels.push(`[s${i}]`);
 });
