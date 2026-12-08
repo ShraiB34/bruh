@@ -534,3 +534,19 @@ body.ar-page {
 /* Постоянные элементы интерфейса AR прячем, пока видео закреплено */
 body.ar-is-pinned .ar-topbar,
 body.ar-is-pinned .ar-hud { display: none; }
+
+/* ── Страница выбора музыки ─────────────────────────────────────────────── */
+
+.music-list { display: grid; gap: 16px; margin: 24px 0 40px; }
+
+.music-card {
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.music-card h3 { margin: 0 0 2px; font-size: 17px; }
+.music-card audio { width: 100%; margin-top: 10px; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }

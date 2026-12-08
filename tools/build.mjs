@@ -70,6 +70,7 @@ function topbar(depth, active = '') {
     <nav class="row" style="gap:8px">
       <a class="btn btn-ghost" href="${p}qr/" ${active === 'qr' ? 'aria-current="page"' : ''}>QR-коды</a>
       <a class="btn btn-ghost" href="${p}make/" ${active === 'make' ? 'aria-current="page"' : ''}>Добавить фото</a>
+      <a class="btn btn-ghost" href="${p}music/" ${active === 'music' ? 'aria-current="page"' : ''}>Музыка</a>
     </nav>
   </div>
 </header>`;
@@ -470,13 +471,63 @@ function prepareItems() {
 
 function copyMedia() {
   for (const it of items) {
-    for (const key of ['photo', 'video', 'poster']) {
+    for (const key of ['photo', 'video', 'poster', 'music']) {
       const rel = it[key];
       if (!rel) continue;
       const src = path.join(ROOT, rel);
       if (exists(src)) copyFile(src, path.join(publicDir, rel));
     }
   }
+  // папка с вариантами музыки — целиком, чтобы работала страница прослушивания
+  const musicDir = path.join(ROOT, 'media/music');
+  if (exists(musicDir)) {
+    ensureDir(path.join(publicDir, 'media/music'));
+    for (const f of fs.readdirSync(musicDir)) {
+      if (f.endsWith('.mp3')) copyFile(path.join(musicDir, f), path.join(publicDir, 'media/music', f));
+    }
+  }
+}
+
+function musicPage() {
+  const depth = 1;
+  const p = P(depth);
+  const dir = path.join(ROOT, 'media/music');
+  const titles = {
+    telegraph: 'Тихий телеграф',
+    ether: 'Эфир',
+    waltz: 'Старый вальс',
+  };
+  const tracks = exists(dir)
+    ? fs
+        .readdirSync(dir)
+        .filter((f) => f.endsWith('.mp3'))
+        .sort()
+        .map((f) => {
+          const id = f.replace(/\.mp3$/, '');
+          const size = humanSize(fs.statSync(path.join(dir, f)).size);
+          return `<div class="music-card">
+      <h3>${escapeHtml(titles[id] || id)}</h3>
+      <p class="muted small">${escapeHtml(f)} · ${size}</p>
+      <audio controls preload="none" src="${p}media/music/${encodeURIComponent(f)}"></audio>
+    </div>`;
+        })
+        .join('\n')
+    : '<p class="muted">Файлов пока нет. Запустите <span class="mono">node tools/make-music.mjs</span>.</p>';
+
+  return `${head({ depth, title: 'Музыка — прослушивание' })}
+<body>
+${topbar(depth)}
+<main class="wrap">
+  <h1>Выбор фоновой музыки</h1>
+  <p class="muted">Три варианта, все синтезированы под длину ваших видео. Слушайте и выберите — потом подключу выбранный ко всем карточкам.</p>
+  <div class="music-list">
+${tracks}
+  </div>
+</main>
+${footer(depth)}
+</body>
+</html>
+`;
 }
 
 function writePages() {
@@ -485,6 +536,7 @@ function writePages() {
     'ar/index.html': arIndexPage(),
     'qr/index.html': qrPage(),
     'make/index.html': makePage(),
+    'music/index.html': musicPage(),
     '404.html': notFoundPage(),
     'assets/favicon.svg': favicon(),
   };
