@@ -184,6 +184,9 @@ function mountPage({ cameraDenied }) {
         aspect: 0.6667,
         filterBeta: 6,
         smoothing: 0.22,
+        music: '../../media/music/telegraph-am.mp3',
+        musicVolume: 0.07,
+        musicFade: 0.01,
       }),
     }),
     '#ar-container': Object.assign(makeEl(), { parentElement: { insertBefore() {}, appendChild() {} } }),
@@ -249,6 +252,28 @@ function mountPage({ cameraDenied }) {
     configurable: true,
     value: { mediaDevices: { getUserMedia: () => (cameraDenied ? Promise.reject(denied) : Promise.resolve({})) } },
   });
+  const audios = [];
+  globalThis.Audio = class {
+    constructor(src) {
+      this.src = src;
+      this.volume = 0;
+      this.currentTime = 0;
+      this.loop = false;
+      this.played = 0;
+      this.paused = true;
+      audios.push(this);
+    }
+    play() {
+      this.played += 1;
+      this.paused = false;
+      return Promise.resolve();
+    }
+    pause() {
+      this.paused = true;
+    }
+  };
+  globalThis.__AR_AUDIOS = audios;
+
   globalThis.HTMLCanvasElement = class {};
   globalThis.requestAnimationFrame = () => 0;
   globalThis.cancelAnimationFrame = () => {};
@@ -338,6 +363,15 @@ ok('все импорты (three.js, mind-ar, вьюер) разрешаются
       else ok('«К камере» возвращает AR и продолжает с того же места');
 
       if (pinnedVideo.src !== '' && !pinnedVideo.src) fail('источник закреплённого видео не очищен');
+
+      // музыка
+      const audio = globalThis.__AR_AUDIOS?.[0];
+      if (!audio) fail('фоновый трек не создан');
+      else if (!String(audio.src).endsWith('telegraph-am.mp3')) fail(`неверный файл музыки: ${audio.src}`);
+      else if (audio.played < 1) fail('музыка не запустилась при появлении ролика');
+      else if (!(audio.volume > 0)) fail('громкость музыки осталась нулевой');
+      else if (audio.volume > 0.2) fail(`музыка слишком громкая для фона: ${audio.volume}`);
+      else ok(`музыка: ${audio.src.split('/').pop()}, тихо (${audio.volume.toFixed(2)}) и зациклена (${audio.loop})`);
     }
   }
 }

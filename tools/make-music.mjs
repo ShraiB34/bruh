@@ -274,9 +274,36 @@ const ffmpeg = (() => {
   }
 })();
 
+// Петля для сайта: длинная (2+ минуты), чтобы не надоедала и не обрывалась на видео.
+// Имя совпадает с тональностью: телеграф — ля минор, поэтому telegraph-am.mp3.
+const loopBars = args.includes('--bars') ? Number(args[args.indexOf('--bars') + 1]) : null;
+
+const SITE_LOOPS = {
+  telegraph: { make: variantTelegraph, title: 'Тихий телеграф', file: 'telegraph-am.mp3', bars: 40 },
+};
+
+for (const [key, { make, title, file, bars }] of Object.entries(SITE_LOOPS)) {
+  if (only && only !== key) continue;
+  process.stdout.write(`♪ ${title} — петля для сайта … `);
+  let buf = make(loopBars || bars);
+  buf = reverb(buf, { mix: 0.36, room: 1.0 });
+  buf = makeSeamless(buf, 3);
+  buf = softClip(buf, 1.05);
+  buf = normalize(buf, 0.7);
+  const wav = path.join(outDir, `${key}-loop.wav`);
+  writeWav(wav, buf);
+  const mp3 = path.join(outDir, file);
+  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-i', wav, '-c:a', 'libmp3lame', '-b:a', '128k', '-ar', '44100', mp3]);
+  fs.unlinkSync(wav);
+  const secs = buf.length / SR;
+  const kb = fs.statSync(mp3).size / 1024;
+  console.log(`${Math.floor(secs / 60)}:${String(Math.round(secs % 60)).padStart(2, '0')} · ${kb.toFixed(0)} КБ`);
+}
+
 for (const [key, { make, title }] of Object.entries(VARIANTS)) {
   if (only && only !== key) continue;
-  process.stdout.write(`♪ ${title} (${key}) … `);
+  if (args.includes('--site-only')) break;
+  process.stdout.write(`♪ ${title} (эскиз) … `);
   let buf = make(8);
   buf = reverb(buf, { mix: 0.36, room: 1.0 });
   buf = makeSeamless(buf, 3);
