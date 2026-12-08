@@ -79,6 +79,17 @@ function silenceTail(file, dur) {
   return tail > dur * 0.5 ? 0 : tail;
 }
 
+// Пиковая громкость файла. Синтез иногда отдаёт короткие фразы заметно тише
+// остальных (до -15 дБ) — такие выравниваем по пику, иначе одна реплика
+// звучит шёпотом на фоне других.
+function peakLevel(file) {
+  const r = spawnSync(ffmpeg, ['-hide_banner', '-i', file, '-af', 'volumedetect', '-f', 'null', '/dev/null'], {
+    encoding: 'utf8',
+  });
+  const m = (r.stderr || '').match(/max_volume: (-?[0-9.]+) dB/);
+  return m ? Number(m[1]) : null;
+}
+
 const videoDur = probe(video);
 const gap = cfg.gap ?? 0.35;
 const items = cfg.cues.map((c) => {
@@ -88,7 +99,11 @@ const items = cfg.cues.map((c) => {
     process.exit(1);
   }
   const d = probe(file);
-  return { ...c, file, dur: d, tail: silenceTail(file, d) };
+  const peak = peakLevel(file);
+  // подтягиваем пик до общего уровня (-2 дБ), но не больше +18 дБ и не ослабляем
+  const target = -2;
+  const gain = peak === null ? 0 : Math.min(18, Math.max(0, target - peak));
+  return { ...c, file, dur: d, tail: silenceTail(file, d), peak, gain };
 });
 
 let speed = cfg.speed || 1;
@@ -126,7 +141,8 @@ const plan = items.map((it, i) => {
 plan.forEach((p) => {
   console.log(
     `  ${p.seg}  ${p.startAt.toFixed(1)}s + ${p.speech.toFixed(1)}s ` +
-      `(окно ${p.window.toFixed(1)}s, темп ×${p.tempo.toFixed(2)})${p.tempo > 1.3 ? '  ⚠ быстро' : ''}`,
+      `(окно ${p.window.toFixed(1)}s, темп ×${p.tempo.toFixed(2)}` +
+      `${p.gain > 0.5 ? `, громче +${p.gain.toFixed(1)} dB` : ''})${p.tempo > 1.3 ? '  ⚠ быстро' : ''}`,
   );
 });
 if (problems) {
@@ -146,7 +162,8 @@ plan.forEach((p, i) => {
   const silenceSamples = Math.max(0, Math.ceil((blockLen - speech) * SR));
   // afade на 25 мс убирает щелчок, если atrim всё-таки пришёлся на звук
   parts.push(
-    `[${i + 1}:a]atrim=start=${p.lead.toFixed(3)},asetpts=N/SR/TB,` +
+    `[${i + 1}:a]volume=${p.gain.toFixed(2)}dB,` +
+      `atrim=start=${p.lead.toFixed(3)},asetpts=N/SR/TB,` +
       `atempo=${p.tempo.toFixed(4)},aresample=${SR},` +
       `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono,` +
       `atrim=0:${speech.toFixed(3)},afade=t=out:st=${Math.max(0, speech - 0.025).toFixed(3)}:d=0.025,` +
