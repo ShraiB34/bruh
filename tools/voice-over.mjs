@@ -89,7 +89,7 @@ if (auto) {
 
 let problems = 0;
 items.forEach((it, i) => {
-  const dur = it.dur / speed;
+  const dur = Math.max(0.3, it.dur / speed - (cfg.trimTail ?? 0) - Math.max(0, cfg.padBefore ?? 0.06));
   const next = items[i + 1]?.at ?? videoDur;
   const window = next - it.at;
   const over = dur > window;
@@ -104,16 +104,21 @@ if (items[items.length - 1].at + items[items.length - 1].dur / speed > videoDur)
 // Блок на каждую фразу: речь (с темпом) + тишина, всего ровно до начала следующей.
 // Важно: в ffmpeg 2018 года apad умеет только pad_len/whole_len В СЭМПЛАХ (не pad_dur),
 // поэтому длину тишины считаем в сэмплах сами.
+// Ещё важнее: синтез добавляет ~0.3-0.5 с тишины в конце каждой фразы — её срезаем,
+// иначе речь «съедает» короткие слайды и приходится ускорять сильнее нужного.
 const SR = 44100;
 const parts = [];
 const seqLabels = [];
 items.forEach((it, i) => {
-  const speech = it.dur / speed;
+  const pad = Math.max(0, (cfg.padBefore ?? 0.06));
+  const trimmed = it.dur / speed - (cfg.trimTail ?? 0) - pad;
+  const speech = Math.max(0.3, trimmed);
   const nextAt = items[i + 1]?.at ?? videoDur;
-  const blockLen = Math.max(speech + 0.15, nextAt - it.at);
+  const blockLen = Math.max(speech + 0.1, nextAt - it.at);
   const silenceSamples = Math.max(0, Math.ceil((blockLen - speech) * SR));
   parts.push(
     `[${i + 1}:a]atempo=${speed.toFixed(4)},aresample=${SR},aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono,` +
+      `atrim=start=${pad}:end=${(pad + speech).toFixed(3)},asetpts=N/SR/TB,` +
       `apad=pad_len=${silenceSamples},atrim=0:${blockLen.toFixed(3)}[s${i}]`,
   );
   seqLabels.push(`[s${i}]`);
