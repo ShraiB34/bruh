@@ -10,7 +10,7 @@
 // затем блоки склеиваются. Так не бывает наложений, и не важны возможности старого ffmpeg.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { ROOT, exists } from './lib.mjs';
 
@@ -60,6 +60,25 @@ function probe(file) {
   }
 }
 
+// Сколько тишины в конце файла. Синтез добавляет её по-разному (от 0.03 до 0.5 с),
+// поэтому резать «на глазок» нельзя — на живом слове это слышно как обрыв.
+function silenceTail(file, dur) {
+  const r = spawnSync(
+    ffmpeg,
+    ['-hide_banner', '-i', file, '-af', 'silencedetect=noise=-40dB:d=0.06', '-f', 'null', '/dev/null'],
+    { encoding: 'utf8' },
+  );
+  const marks = [];
+  const re = /silence_(start|end): ([0-9.]+)/g;
+  let m;
+  while ((m = re.exec(r.stderr || '')) !== null) marks.push({ type: m[1], t: Number(m[2]) });
+  const lastEnd = [...marks].reverse().find((x) => x.type === 'end');
+  if (!lastEnd) return 0; // тишины в конце нет — ничего не срезаем
+  const tail = dur - lastEnd.t;
+  // защита от ложных срабатываний: тишина не может занимать больше половины файла
+  return tail > dur * 0.5 ? 0 : tail;
+}
+
 const videoDur = probe(video);
 const gap = cfg.gap ?? 0.35;
 const items = cfg.cues.map((c) => {
@@ -68,7 +87,8 @@ const items = cfg.cues.map((c) => {
     console.error(`Нет файла фразы: ${c.seg}`);
     process.exit(1);
   }
-  return { ...c, file, dur: probe(file) };
+  const d = probe(file);
+  return { ...c, file, dur: d, tail: silenceTail(file, d) };
 });
 
 let speed = cfg.speed || 1;
@@ -87,65 +107,79 @@ if (auto) {
   console.log(`  темп подобран автоматически: ×${speed.toFixed(3)}`);
 }
 
+// Проверяем, влезает ли фраза в свой слайд.
+// Речь = файл минус измеренная тишина в начале и в конце.
 let problems = 0;
-items.forEach((it, i) => {
-  const dur = Math.max(0.3, it.dur / speed - (cfg.trimTail ?? 0) - Math.max(0, cfg.padBefore ?? 0.06));
-  const next = items[i + 1]?.at ?? videoDur;
-  const window = next - it.at;
-  const over = dur > window;
-  if (over) problems += 1;
-  console.log(`  ${it.seg}  ${it.at.toFixed(1)}s + ${dur.toFixed(1)}s (до следующей ${window.toFixed(1)}s)${over ? '  ⚠ не влезает' : ''}`);
+const plan = items.map((it, i) => {
+  const lead = it.lead ?? 0;
+  const speech = Math.max(0.2, it.dur - lead - it.tail);
+  const startAt = it.at;
+  const nextAt = items[i + 1]?.at ?? videoDur;
+  const window = nextAt - startAt;
+  // оставляем 0.12 с воздуха перед следующим слайдом
+  const room = Math.max(0.2, window - 0.12);
+  const tempo = Math.max(1, speech / room);
+  if (tempo > 1.3) problems += 1;
+  return { ...it, lead, speech, startAt, window, room, tempo };
 });
-if (problems) console.log(`  ⚠ фраз с наложением: ${problems} — увеличьте speed или сдвиньте тайминги`);
-if (items[items.length - 1].at + items[items.length - 1].dur / speed > videoDur) {
-  console.log('  ⚠ последняя фраза выходит за конец видео — она будет обрезана');
+
+plan.forEach((p) => {
+  console.log(
+    `  ${p.seg}  ${p.startAt.toFixed(1)}s + ${p.speech.toFixed(1)}s ` +
+      `(окно ${p.window.toFixed(1)}s, темп ×${p.tempo.toFixed(2)})${p.tempo > 1.3 ? '  ⚠ быстро' : ''}`,
+  );
+});
+if (problems) {
+  console.log(`  ⚠ фраз, которые не влезают без ускорения: ${problems} — лучше сократить текст`);
 }
 
 // Блок на каждую фразу: речь (с темпом) + тишина, всего ровно до начала следующей.
-// Важно: в ffmpeg 2018 года apad умеет только pad_len/whole_len В СЭМПЛАХ (не pad_dur),
-// поэтому длину тишины считаем в сэмплах сами.
-// Ещё важнее: синтез добавляет ~0.3-0.5 с тишины в конце каждой фразы — её срезаем,
-// иначе речь «съедает» короткие слайды и приходится ускорять сильнее нужного.
+// Важно 1: в ffmpeg 2018 года apad умеет только pad_len/whole_len В СЭМПЛАХ (не pad_dur).
+// Важно 2: тишина в конце файла измеряется, а не срезается фиксированно — иначе
+//          обрезается последний слог (именно эта ошибка и была слышна).
 const SR = 44100;
 const parts = [];
 const seqLabels = [];
-items.forEach((it, i) => {
-  const pad = Math.max(0, (cfg.padBefore ?? 0.06));
-  const trimmed = it.dur / speed - (cfg.trimTail ?? 0) - pad;
-  const speech = Math.max(0.3, trimmed);
-  const nextAt = items[i + 1]?.at ?? videoDur;
-  const blockLen = Math.max(speech + 0.1, nextAt - it.at);
+plan.forEach((p, i) => {
+  const speech = p.room; // ровно столько места даём речи
+  const blockLen = Math.max(speech + 0.05, p.window);
   const silenceSamples = Math.max(0, Math.ceil((blockLen - speech) * SR));
+  // afade на 25 мс убирает щелчок, если atrim всё-таки пришёлся на звук
   parts.push(
-    `[${i + 1}:a]atempo=${speed.toFixed(4)},aresample=${SR},aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono,` +
-      `atrim=start=${pad}:end=${(pad + speech).toFixed(3)},asetpts=N/SR/TB,` +
+    `[${i + 1}:a]atrim=start=${p.lead.toFixed(3)},asetpts=N/SR/TB,` +
+      `atempo=${p.tempo.toFixed(4)},aresample=${SR},` +
+      `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono,` +
+      `atrim=0:${speech.toFixed(3)},afade=t=out:st=${Math.max(0, speech - 0.025).toFixed(3)}:d=0.025,` +
       `apad=pad_len=${silenceSamples},atrim=0:${blockLen.toFixed(3)}[s${i}]`,
   );
   seqLabels.push(`[s${i}]`);
 });
 
-// тишина до первой фразы
+// Входы: видео первым, дальше фразы по порядку (поток i+1 = фраза i).
 const inputs = ['-i', video];
-items.forEach((it) => inputs.push('-i', it.file));
-let seq = seqLabels.join('');
-const firstAt = items[0].at;
+plan.forEach((it) => inputs.push('-i', it.file));
 
+// Тишина до первой фразы, чтобы голос начался ровно на своём слайде.
+const leadFile = path.join(dir, '.lead.wav');
+const firstAt = plan[0].startAt;
+let filter;
 if (firstAt > 0.05) {
   execFileSync(ffmpeg, [
     '-y', '-loglevel', 'error',
     '-f', 'lavfi', '-i', `anullsrc=r=${SR}:cl=mono`,
     '-t', firstAt.toFixed(3),
     '-c:a', 'pcm_s16le',
-    path.join(dir, '.lead.wav'),
+    leadFile,
   ]);
-  inputs.push('-i', path.join(dir, '.lead.wav'));
-  const leadIdx = items.length + 1;
-  seq = `[${leadIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono[l0];` + parts.join(';') + `;[l0]${seqLabels.join('')}concat=n=${seqLabels.length + 1}:v=0:a=1[aout]`;
+  inputs.push('-i', leadFile);
+  const leadIdx = plan.length + 1;
+  filter =
+    `[${leadIdx}:a]aresample=${SR},aformat=sample_fmts=fltp:channel_layouts=mono[l0];` +
+    parts.join(';') +
+    `;[l0]${seqLabels.join('')}concat=n=${seqLabels.length + 1}:v=0:a=1[aout]`;
 } else {
-  seq = parts.join(';') + `;${seqLabels.join('')}concat=n=${seqLabels.length}:v=0:a=1[aout]`;
+  filter = parts.join(';') + `;${seqLabels.join('')}concat=n=${seqLabels.length}:v=0:a=1[aout]`;
 }
-const label = seq.includes('[aout]') ? '[aout]' : '[voice]';
-const filter = seq.includes('[aout]') ? seq : `${seq};${seqLabels.join('')}concat=n=${seqLabels.length}:v=0:a=1[aout]`;
 
 console.log('  собираю…');
 try {
@@ -157,7 +191,7 @@ try {
       ...inputs,
       '-filter_complex', filter,
       '-map', '0:v',
-      '-map', label,
+      '-map', '[aout]',
       '-c:v', 'copy',
       '-c:a', 'aac',
       '-b:a', '128k',
@@ -169,8 +203,7 @@ try {
     { stdio: 'inherit' },
   );
 } finally {
-  const lead = path.join(dir, '.lead.wav');
-  if (exists(lead)) fs.unlinkSync(lead);
+  if (exists(leadFile)) fs.unlinkSync(leadFile);
 }
 
 const size = (fs.statSync(out).size / 1024 / 1024).toFixed(1);
