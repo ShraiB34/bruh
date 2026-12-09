@@ -72,6 +72,23 @@ function bounds(file, dur) {
 }
 
 const SR = 44100;
+
+// ── титры ────────────────────────────────────────────────────────────────
+// В исходнике текст печатается по буквам и обрывается краем экрана, не
+// успевая дописаться. Поэтому родной текст накрываем плашкой и пишем свой,
+// полный — он виден целиком и совпадает со словами диктора.
+function ts(s) {
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return `${h}:${String(m).padStart(2, '0')}:${sec.toFixed(2).padStart(5, '0')}`;
+}
+const BAND_TOP = flow.bandTop ?? 540;
+const BAND_H = flow.bandHeight ?? 300;
+const SUBS = flow.subtitles !== false;
+const bandLines = [];
+const subLines = [];
+
 const segs = flow.cues.map((cue, i) => {
   const parts = (cue.audio || []).map((name) => {
     const file = path.join(dir, name);
@@ -105,6 +122,28 @@ const segs = flow.cues.map((cue, i) => {
   // видео внутри слайда растягиваем/сжимаем до этой длительности
   const k = dur / srcLen;
   return { i, ...cue, parts, srcLen, dur, k };
+});
+
+// время накопления для титров
+let acc = 0;
+segs.forEach((s) => {
+  const txt = (s.text || '').replace(/\n/g, '\\N');
+  if (SUBS && s.audio.length) {
+    // плашка живёт весь блок — она закрывает родной обрезанный текст
+    bandLines.push(
+      `Dialogue: 1,${ts(acc)},${ts(acc + s.dur)},Band,,0,0,0,,` +
+        `{\\p1\\pos(0,${BAND_TOP})\\c&H00F3F5F0&\\alpha&H0&}` +
+        `m 0 0 l 720 0 720 ${BAND_H} 0 ${BAND_H}{\\p0}`,
+    );
+    const speech = s.parts.reduce((a, p) => a + p.speech + GAP, 0) - GAP;
+    if (txt) {
+      subLines.push(
+        `Dialogue: 2,${ts(acc + 0.04)},${ts(acc + speech + 0.30)},Sub,,0,0,0,,` +
+          `{\\pos(360,${BAND_TOP + BAND_H / 2})}${txt}`,
+      );
+    }
+  }
+  acc += s.dur;
 });
 
 const totalIn = segs.reduce((s, x) => s + x.srcLen, 0);
@@ -196,4 +235,40 @@ execFileSync(
     '-c', 'copy', '-movflags', '+faststart', final],
   { stdio: 'pipe' },
 );
+// титры накладываем на ГОТОВОЕ видео: тайминги ASS считаются по финалу,
+// иначе они съезжают вместе с растянутыми блоками
+if (SUBS && subLines.length) {
+  const assPath = path.join(tmp, 'subs.ass');
+  fs.writeFileSync(
+    assPath,
+    `[Script Info]
+ScriptType: v4.00+
+PlayResX: 720
+PlayResY: 1280
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sub,DejaVu Sans,${flow.subSize ?? 42},&H00B03A1B,&H00B03A1B,&H00FFFFFF,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,5,36,36,0,204
+Style: Band,DejaVu Sans,10,&H00000000,&H00000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,204
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+${bandLines.concat(subLines).join('\n')}
+`,
+  );
+  const withSubs = path.join('media', 'video', `${id}-subs.mp4`);
+  execFileSync(
+    ffmpeg,
+    ['-y', '-loglevel', 'error', '-i', final,
+      '-vf', `subtitles=filename=${assPath}`,
+      '-c:v', 'libx264', '-preset', 'medium', '-crf', '22', '-profile:v', 'main', '-pix_fmt', 'yuv420p',
+      '-c:a', 'copy', '-movflags', '+faststart', withSubs],
+    { stdio: 'pipe' },
+  );
+  fs.unlinkSync(final);
+  fs.renameSync(withSubs, final);
+}
+
 console.log(`  ✅ ${final} — ${probe(final).toFixed(1)} с, ${(fs.statSync(final).size / 1048576).toFixed(1)} МБ`);

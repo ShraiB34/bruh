@@ -599,6 +599,56 @@ async function writeTargets() {
   return results;
 }
 
+// Страница предпросмотра черновой озвучки: чтобы заказчик мог посмотреть
+// вариант в браузере по обычной ссылке, а не только файлом.
+// На карточки AR это НЕ влияет — они берут видео из content.yml.
+function writePreview() {
+  const dir = path.join(ROOT, 'preview');
+  if (!exists(dir)) return;
+  const outDir = path.join(publicDir, 'preview');
+  ensureDir(outDir);
+  const clips = fs.readdirSync(dir).filter((f) => f.endsWith('.mp4')).sort();
+  if (!clips.length) return;
+  for (const f of clips) copyFile(path.join(dir, f), path.join(outDir, f));
+  const cards = clips
+    .map(
+      (f) => `
+      <section class="card">
+        <h2>${f.replace(/\.mp4$/, '')}</h2>
+        <video src="preview/${encodeURIComponent(f)}" controls playsinline preload="metadata"></video>
+      </section>`,
+    )
+    .join('');
+  const html = `<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Предпросмотр озвучки</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#12161a;color:#eef2f5;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  padding:28px 16px 56px;display:flex;flex-direction:column;align-items:center}
+h1{font-size:21px;margin:0 0 6px}
+.lead{margin:0 0 24px;color:#93a0ad;font-size:14px;max-width:540px;text-align:center;line-height:1.55}
+.card{width:min(400px,94vw);background:#1b2127;border:1px solid #2a323b;border-radius:16px;
+  padding:14px;margin-bottom:22px}
+.card h2{margin:2px 0 10px;font-size:14px;font-weight:600;color:#9fb3c6;letter-spacing:.02em}
+video{width:100%;display:block;border-radius:10px;background:#000}
+.note{max-width:540px;color:#8b98a5;font-size:13px;line-height:1.6;text-align:center}
+</style>
+</head>
+<body>
+  <h1>Предпросмотр озвучки</h1>
+  <p class="lead">Черновой вариант. Сайт и карточки AR пока не изменены.</p>
+  ${cards}
+  <p class="note">Если видео не играет — нажмите на него, оно откроется отдельно.</p>
+</body>
+</html>`;
+  fs.writeFileSync(path.join(outDir, 'index.html'), html);
+}
+
 function printSummary(targetResults = []) {
   console.log(`\n📦 ${siteTitle} → ${baseUrl}`);
   console.log(`   режим: ${mode} · карточек: ${items.length}\n`);
@@ -644,6 +694,7 @@ async function main() {
   writeJsonData();
   writePages();
   writeQr();
+  writePreview();
 
   printSummary(targetResults);
 }
