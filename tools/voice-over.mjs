@@ -130,6 +130,7 @@ if (auto) {
 // Проверяем, влезает ли фраза в свой слайд.
 // Речь = файл минус измеренная тишина в начале и в конце.
 let problems = 0;
+const tooLong = [];
 const plan = items.map((it, i) => {
   const lead = it.lead ?? 0;
   const speech = Math.max(0.2, it.dur - lead - it.tail);
@@ -143,7 +144,13 @@ const plan = items.map((it, i) => {
   // оставался 1.0, блок растягивался под фразу и ВЕСЬ ТАЙМЛАЙН СЪЕЗЖАЛ —
   // именно поэтому слова переставали совпадать с субтитрами.
   // atempo в старом ffmpeg принимает только 0.5-100
-  const tempo = Math.min(2.0, Math.max(0.5, speech / room));
+  // tempoLock — ЕДИНЫЙ темп для всех фраз. Разный темп на разных фразах
+  // слышен как «то быстро, то медленно» и режет уши, поэтому обычно
+  // ставим tempoLock: 1.0 и подгоняем сетку, а не скорость.
+  const tempo = cfg.tempoLock
+    ? Math.min(2.0, Math.max(0.5, cfg.tempoLock))
+    : Math.min(2.0, Math.max(0.5, speech / room));
+  if (cfg.tempoLock && speech > room + 0.05) tooLong.push({ seg: it.seg, over: speech - room });
   if (tempo > 1.35) problems += 1;
   return { ...it, lead, speech, startAt, window, room, tempo };
 });
@@ -157,6 +164,10 @@ plan.forEach((p) => {
 });
 if (problems) {
   console.log(`  ⚠ фраз, которые не влезают без ускорения: ${problems} — лучше сократить текст`);
+}
+if (tooLong.length) {
+  tooLong.forEach((t) => console.log(`  ⚠ ${t.seg} длиннее своего окна на ${t.over.toFixed(2)}с — сократить текст`));
+  console.log('  ⚠ при едином темпе так нельзя: фраза обрежется. Сократите текст.');
 }
 
 // Блок на каждую фразу: речь (с темпом) + тишина, всего ровно до начала следующей.
@@ -228,7 +239,10 @@ try {
       '-loglevel', 'error',
       ...inputs,
       '-map', '[aout]',
-      ...(videoSpeed > 1.001
+      // videoSpeed работает в ОБЕ стороны: >1 ускоряет, <1 замедляет.
+      // Замедление нужно, когда субтитры набираются медленно и текст
+      // не успевает поместиться в свою карточку.
+      ...(Math.abs(videoSpeed - 1) > 0.001
         ? ['-filter_complex', filter + `;[0:v]setpts=PTS/${videoSpeed.toFixed(4)}[vout]`, '-map', '[vout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '23']
         : ['-filter_complex', filter, '-map', '0:v', '-c:v', 'copy']),
       '-c:a', 'aac',
