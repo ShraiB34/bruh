@@ -611,13 +611,20 @@ function writePreview() {
   if (!clips.length) return;
   for (const f of clips) copyFile(path.join(dir, f), path.join(outDir, f));
   const cards = clips
-    .map(
-      (f) => `
+    .map((f) => {
+      const bytes = fs.statSync(path.join(dir, f)).size;
+      const mb = (bytes / 1048576).toFixed(1).replace('.', ',');
+      return `
       <section class="card">
-        <h2>${f.replace(/\.mp4$/, '')}</h2>
-        <video src="preview/${encodeURIComponent(f)}" controls playsinline preload="metadata"></video>
-      </section>`,
-    )
+        <h2>${f.replace(/\.mp4$/, '').replace(/-/g, ' ')}</h2>
+        <video src="preview/${encodeURIComponent(f)}" controls playsinline preload="none"
+               poster="" width="720" height="1280"></video>
+        <div class="row">
+          <a class="btn" href="preview/${encodeURIComponent(f)}" download>Скачать видео (${mb} МБ)</a>
+        </div>
+        <p class="hint">Если видео не играет — нажмите «Скачать»: файл откроется в галерее телефона.</p>
+      </section>`;
+    })
     .join('');
   const html = `<!doctype html>
 <html lang="ru">
@@ -637,6 +644,11 @@ h1{font-size:21px;margin:0 0 6px}
 .card h2{margin:2px 0 10px;font-size:14px;font-weight:600;color:#9fb3c6;letter-spacing:.02em}
 video{width:100%;display:block;border-radius:10px;background:#000}
 .note{max-width:540px;color:#8b98a5;font-size:13px;line-height:1.6;text-align:center}
+.row{display:flex;gap:10px;margin-top:12px}
+.btn{flex:1;display:block;text-align:center;padding:13px 16px;border-radius:10px;
+  background:#2f7dd1;color:#fff;text-decoration:none;font-size:15px;font-weight:600}
+.btn:active{background:#2668b0}
+.hint{margin:10px 2px 0;font-size:12px;line-height:1.5;color:#7f8c99}
 </style>
 </head>
 <body>
