@@ -617,10 +617,10 @@ function writePreview() {
       return `
       <section class="card">
         <h2>${f.replace(/\.mp4$/, '').replace(/-/g, ' ')}</h2>
-        <video src="preview/${encodeURIComponent(f)}" controls playsinline preload="none"
+        <video src="${encodeURIComponent(f)}" controls playsinline preload="none"
                poster="" width="720" height="1280"></video>
         <div class="row">
-          <a class="btn" href="preview/${encodeURIComponent(f)}" download>Скачать видео (${mb} МБ)</a>
+          <a class="btn" href="${encodeURIComponent(f)}" download>Скачать видео (${mb} МБ)</a>
         </div>
         <p class="hint">Если видео не играет — нажмите «Скачать»: файл откроется в галерее телефона.</p>
       </section>`;
@@ -655,7 +655,6 @@ video{width:100%;display:block;border-radius:10px;background:#000}
   <h1>Предпросмотр озвучки</h1>
   <p class="lead">Черновой вариант. Сайт и карточки AR пока не изменены.</p>
   ${cards}
-  <p class="note">Если видео не играет — нажмите на него, оно откроется отдельно.</p>
 </body>
 </html>`;
   fs.writeFileSync(path.join(outDir, 'index.html'), html);
