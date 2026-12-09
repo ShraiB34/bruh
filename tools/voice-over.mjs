@@ -62,6 +62,20 @@ function probe(file) {
 
 // Сколько тишины в конце файла. Синтез добавляет её по-разному (от 0.03 до 0.5 с),
 // поэтому резать «на глазок» нельзя — на живом слове это слышно как обрыв.
+// Тишина в НАЧАЛЕ файла — нужна, чтобы не включать паузу в замер громкости.
+function silenceHead(file, dur) {
+  const r = spawnSync(
+    ffmpeg,
+    ['-hide_banner', '-i', file, '-af', 'silencedetect=noise=-40dB:d=0.06', '-f', 'null', '/dev/null'],
+    { encoding: 'utf8' },
+  );
+  const m = (r.stderr || '').match(/silence_end: ([0-9.]+)/);
+  const first = (r.stderr || '').match(/silence_start: 0(\.0+)?\s/);
+  if (!m || !first) return 0;
+  const v = Number(m[1]);
+  return v > dur * 0.5 ? 0 : v;
+}
+
 function silenceTail(file, dur) {
   const r = spawnSync(
     ffmpeg,
@@ -90,6 +104,27 @@ function peakLevel(file) {
   return m ? Number(m[1]) : null;
 }
 
+// Средняя громкость речи. Выравнивать фразы по ПИКУ неправильно: у разных
+// дублей разный запас между пиком и средним уровнем (у одной фразы пик -2,
+// средняя -20, у другой пик -19, средняя -40). Если подтянуть пик к -2,
+// вторая станет на 15 дБ тише — это слышно как «то громко, то тихо».
+// Поэтому выравниваем по mean_volume, а пики потом ограничиваем.
+// Меряем среднюю громкость ТОЛЬКО по речи: отрезаем тишину в начале и в
+// конце. Если мерить по всему файлу, паузы занижают среднюю и выравнивание
+// получается неточным (у короткого дубля пауза занимает больше половины).
+function meanLevel(file, dur, lead = 0, tail = 0) {
+  const start = Math.max(0, lead);
+  const len = Math.max(0.15, dur - start - tail);
+  const r = spawnSync(
+    ffmpeg,
+    ['-hide_banner', '-ss', String(start), '-t', String(len), '-i', file,
+      '-af', 'volumedetect', '-f', 'null', '/dev/null'],
+    { encoding: 'utf8' },
+  );
+  const m = (r.stderr || '').match(/mean_volume: (-?[0-9.]+) dB/);
+  return m ? Number(m[1]) : null;
+}
+
 // Если видео нужно ускорить (videoSpeed), длина и все тайминги считаются
 // по ускоренной версии. Это нужно, когда речь короче видео и хочется
 // убрать длинные паузы, не добавляя лишнего текста.
@@ -105,10 +140,19 @@ const items = cfg.cues.map((c) => {
   }
   const d = probe(file);
   const peak = peakLevel(file);
-  // подтягиваем пик до общего уровня (-2 дБ), но не больше +18 дБ и не ослабляем
-  const target = -2;
-  const gain = peak === null ? 0 : Math.min(18, Math.max(0, target - peak));
-  return { ...c, file, dur: d, tail: silenceTail(file, d), peak, gain };
+  const tailSil = silenceTail(file, d);
+  const leadSil = silenceHead(file, d);
+  const mean = meanLevel(file, d, leadSil, tailSil);
+  // ГЛАВНОЕ: выравниваем по средней громкости речи (-19 дБ), а не по пику.
+  // Так все фразы звучат одинаково громко независимо от запаса до пика.
+  const targetMean = -19;
+  let gain = mean === null ? 0 : targetMean - mean;
+  // не поднимаем больше +20 дБ и не глушим
+  gain = Math.min(20, Math.max(-12, gain));
+  // и следим, чтобы пик после усиления не вылез выше -0.5 дБ (иначе клиппинг)
+  if (peak !== null) gain = Math.min(gain, -0.5 - peak);
+  gain = Math.round(gain * 10) / 10;
+  return { ...c, file, dur: d, tail: tailSil, lead: leadSil, peak, mean, gain };
 });
 
 let speed = cfg.speed || 1;
