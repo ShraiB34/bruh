@@ -1,27 +1,28 @@
 #!/usr/bin/env node
 // reflow.mjs — пересборка ролика «экран подстраивается под речь».
 //
-// Прежний подход (voice-over.mjs) втискивал озвучку в готовые окна слайдов:
-// приходилось ускорять и замедлять отдельные фразы, сокращать текст и
-// подрезать слоги. Это звучит неестественно и всё равно расходится.
+// Прежний подход втискивал озвучку в готовые окна слайдов: речь ускорялась
+// и замедлялась, текст сокращался, слоги подрезались — и всё равно
+// расходилось. Подход неверный.
 //
-// Здесь наоборот: для каждого слайда известна его фраза, и слайд держится
-// ровно столько, сколько эта фраза звучит. Текст субтитра печатается
-// ровно за время произнесения — рассинхрона быть не может по построению.
+// Здесь наоборот. Для каждой фразы известен участок исходного видео
+// [start, end], где её текст ПОЛНОСТЬЮ допечатан. Слайд проигрывает этот
+// участок (видно, как текст печатается), а если фраза звучит дольше —
+// последний кадр замирает на нужное время. Текст всегда успевает
+// дописаться, речь всегда звучит целиком и в своём темпе.
 //
 // Использование: node tools/reflow.mjs <id> [--dry]
 //
-// flow.json рядом с озвучкой:
+// flow.json:
 // {
-//   "source": "media/video/morse.mp4",
+//   "source": "media/video/morse-source.mp4",
+//   "fps": 60,
 //   "cues": [
-//     { "start": 0,     "end": 6.6,   "audio": [] },
-//     { "start": 6.6,   "end": 10.8,  "audio": ["m01.mp3"] },
-//     { "start": 42.0,  "end": 51.8,  "audio": ["e10.mp3", "n12.mp3"] }
+//     { "start": 0,    "end": 6.6,  "audio": [] },
+//     { "start": 6.6,  "end": 8.0,  "audio": ["f01.mp3"] },
+//     { "start": 8.0,  "end": 11.3, "audio": ["f02.mp3"] }
 //   ]
 // }
-// start/end — границы слайда в ИСХОДНОМ видео.
-// audio — файлы фраз в порядке произнесения (может быть несколько на слайд).
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -43,23 +44,19 @@ if (!fs.existsSync(flowPath)) {
 }
 const flow = JSON.parse(fs.readFileSync(flowPath, 'utf8'));
 const source = flow.source || path.join('media', 'video', `${id}.mp4`);
-const PAD = flow.pad ?? 0.45; // воздух после последнего слова на слайде
-const MIN = flow.min ?? 1.2; // слайд не короче этого
+const PAD = flow.pad ?? 0.5; // воздух после последнего слова
+const GAP = flow.gap ?? 0.25; // пауза между фразами внутри слайда
+const MIN = flow.min ?? 1.0;
+const FPS = flow.fps ?? 60;
 
 function probe(file) {
   const r = spawnSync(ffmpeg, ['-hide_banner', '-i', file], { encoding: 'utf8' });
   const m = (r.stderr || '').match(/Duration: (\d+):(\d+):(\d+\.?\d*)/);
   return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0;
 }
-function level(file, what) {
-  const r = spawnSync(ffmpeg, ['-hide_banner', '-i', file, '-af', 'volumedetect', '-f', 'null', '/dev/null'], {
-    encoding: 'utf8',
-  });
-  const m = (r.stderr || '').match(new RegExp(`${what}: (-?[0-9.]+) dB`));
-  return m ? Number(m[1]) : null;
-}
-// границы речи внутри файла: тишина в начале и в конце отрезается
-function speechBounds(file, dur) {
+
+// Границы речи внутри файла: тишину в начале и в конце не произносим.
+function bounds(file, dur) {
   const r = spawnSync(
     ffmpeg,
     ['-hide_banner', '-i', file, '-af', 'silencedetect=noise=-40dB:d=0.06', '-f', 'null', '/dev/null'],
@@ -71,13 +68,11 @@ function speechBounds(file, dur) {
   const ends = [...err.matchAll(/silence_end: ([0-9.]+)/g)].map((m) => Number(m[1]));
   const lastEnd = ends.length ? ends[ends.length - 1] : dur;
   const tail = Math.max(0, dur - lastEnd);
-  return { head, tail, speech: Math.max(0.2, dur - head - tail) };
+  return { head: Math.min(head, dur * 0.5), tail: Math.min(tail, dur * 0.5) };
 }
 
 const SR = 44100;
-const segs = [];
-
-flow.cues.forEach((cue, i) => {
+const segs = flow.cues.map((cue, i) => {
   const parts = (cue.audio || []).map((name) => {
     const file = path.join(dir, name);
     if (!fs.existsSync(file)) {
@@ -85,41 +80,47 @@ flow.cues.forEach((cue, i) => {
       process.exit(1);
     }
     const d = probe(file);
-    const b = speechBounds(file, d);
-    // выравниваем по средней громкости САМОЙ РЕЧИ, не по пику
-    const mn = spawnSync(
+    const b = bounds(file, d);
+    const speech = Math.max(0.2, d - b.head - b.tail);
+    // выравнивание по средней громкости САМОЙ РЕЧИ (не по пику)
+    const lv = spawnSync(
       ffmpeg,
-      ['-hide_banner', '-ss', String(b.head), '-t', String(b.speech), '-i', file, '-af', 'volumedetect',
-        '-f', 'null', '/dev/null'],
+      ['-hide_banner', '-ss', String(b.head), '-t', String(speech), '-i', file,
+        '-af', 'volumedetect', '-f', 'null', '/dev/null'],
       { encoding: 'utf8' },
     );
-    const mean = Number((((mn.stderr || '').match(/mean_volume: (-?[0-9.]+)/) || [])[1]) ?? -19);
-    const peak = level(file, 'max_volume') ?? -1;
+    const mean = Number((((lv.stderr || '').match(/mean_volume: (-?[0-9.]+)/) || [])[1]) ?? -19);
+    const lv2 = spawnSync(ffmpeg, ['-hide_banner', '-i', file, '-af', 'volumedetect', '-f', 'null', '/dev/null'],
+      { encoding: 'utf8' });
+    const peak = Number((((lv2.stderr || '').match(/max_volume: (-?[0-9.]+)/) || [])[1]) ?? -1);
     let gain = Math.min(20, Math.max(-12, -19 - mean));
     gain = Math.min(gain, -0.5 - peak);
-    return { name, file, head: b.head, speech: b.speech, gain: Math.round(gain * 10) / 10 };
+    return { name, file, head: b.head, speech, gain: Math.round(gain * 10) / 10 };
   });
 
-  const speechTotal = parts.reduce((s, p) => s + p.speech, 0);
-  const want = Math.max(MIN, speechTotal + (parts.length ? PAD : 0));
+  const audioLen = parts.reduce((s, p) => s + p.speech + GAP, 0);
   const srcLen = cue.end - cue.start;
-  // слайд держим ровно столько, сколько нужно речи; если речи нет — как в исходнике
-  const dur = parts.length ? want : srcLen;
-
-  segs.push({ ...cue, index: i, parts, srcLen, dur, speechTotal });
+  // слайд живёт ровно столько, сколько звучит фраза
+  const dur = parts.length ? Math.max(MIN, audioLen + PAD - GAP) : srcLen;
+  // видео внутри слайда растягиваем/сжимаем до этой длительности
+  const k = dur / srcLen;
+  return { i, ...cue, parts, srcLen, dur, k };
 });
 
 const totalIn = segs.reduce((s, x) => s + x.srcLen, 0);
 const totalOut = segs.reduce((s, x) => s + x.dur, 0);
 
-console.log(`  слайд | исходник | станет | речь | растяжение`);
+console.log('  слайд | исходник | станет | видео | речь');
+let prevEnd = 0;
 segs.forEach((s) => {
-  const k = s.dur / s.srcLen;
+  const sp = s.parts.reduce((a, p) => a + p.speech, 0);
+  const note = s.k > 1.05 ? ` заморозка ${(s.dur - s.srcLen).toFixed(1)}с` : s.k < 0.95 ? ' быстрее' : '';
   console.log(
-    `  ${String(s.index + 1).padStart(5)} | ${s.srcLen.toFixed(2).padStart(7)}с | ` +
-      `${s.dur.toFixed(2).padStart(5)}с | ${s.speechTotal.toFixed(2).padStart(5)}с | ` +
-      `×${k.toFixed(2)}${k > 2.2 ? '  (очень сильное — текст длинный)' : ''}`,
+    `  ${String(s.i + 1).padStart(5)} | ${s.srcLen.toFixed(2).padStart(7)}с | ` +
+      `${s.dur.toFixed(2).padStart(5)}с | ×${s.k.toFixed(2)}${note.padEnd(18)} | ${sp.toFixed(2)}с`,
   );
+  if (s.start < prevEnd - 0.01) console.log(`   ⚠ слайд ${s.i + 1}: перекрытие с предыдущим`);
+  prevEnd = s.end;
 });
 console.log(`  ИТОГО: ${totalIn.toFixed(1)}с → ${totalOut.toFixed(1)}с`);
 if (dry) process.exit(0);
@@ -130,48 +131,50 @@ const list = [];
 
 segs.forEach((s, i) => {
   const out = path.join(tmp, `seg${String(i).padStart(3, '0')}.mp4`);
-  const k = s.dur / s.srcLen;
-  // видео: вырезаем слайд и растягиваем по времени (текст печатается ровно
-  // за время произнесения — синхронно по построению)
+  // Видео: вырезаем участок, растягиваем/сжимаем под длительность фразы.
+  // setpts меняет скорость; tpad=clone замирает на последнем кадре, если
+  // фраза длиннее участка — так текст всегда успевает допечататься.
   const vf =
-    `trim=start=${s.srcStart ?? s.start}:end=${s.srcEnd ?? s.end},` +
-    `setpts=PTS-STARTPTS,setpts=PTS*${k.toFixed(6)},fps=60`;
+    `trim=start=${s.start}:end=${s.end},setpts=PTS-STARTPTS,` +
+    `setpts=PTS*${s.k.toFixed(6)},` +
+    `tpad=stop_mode=clone:stop_duration=${(2.0).toFixed(3)},` +
+    `trim=0:${s.dur.toFixed(3)},fps=${FPS}`;
 
   const args = ['-y', '-loglevel', 'error', '-i', source];
-  const af = [];
+  const pre = [];
   s.parts.forEach((p, j) => {
     args.push('-i', p.file);
-    af.push(
+    pre.push(
       `[${j + 1}:a]volume=${p.gain.toFixed(2)}dB,` +
         `atrim=start=${p.head.toFixed(3)},asetpts=N/${SR}/TB,` +
         `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono[a${j}]`,
     );
   });
+
   const n = s.parts.length;
   let afilter;
   if (n === 0) {
     afilter = `anullsrc=r=${SR}:cl=mono,atrim=0:${s.dur.toFixed(3)}[aout]`;
-  } else {
-    // небольшая пауза между фразами внутри слайда
-    const gap = 0.22;
-    const withGaps = [];
-    s.parts.forEach((p, j) => {
-      const pad = Math.ceil((p.speech + gap) * SR);
-      withGaps.push(`[a${j}]apad=pad_len=${pad},atrim=0:${(p.speech + gap).toFixed(3)}[g${j}]`);
-    });
+  } else if (n === 1) {
     afilter =
-      af.join(';') +
-      ';' +
-      withGaps.join(';') +
-      ';' +
-      `${s.parts.map((_, j) => `[g${j}]`).join('')}concat=n=${n}:v=0:a=1[cat]` +
-      `;[cat]apad=pad_len=${Math.ceil((s.dur + 1) * SR)},atrim=0:${s.dur.toFixed(3)},` +
+      pre.join(';') +
+      `;[a0]apad=pad_len=${Math.ceil((s.dur + 1) * SR)},atrim=0:${s.dur.toFixed(3)},` +
+      `afade=t=out:st=${Math.max(0, s.dur - 0.03).toFixed(3)}:d=0.03[aout]`;
+  } else {
+    const withGaps = s.parts.map(
+      (p, j) =>
+        `[a${j}]apad=pad_len=${Math.ceil((p.speech + GAP) * SR)},` +
+        `atrim=0:${(p.speech + GAP).toFixed(3)}[g${j}]`,
+    );
+    afilter =
+      pre.join(';') + ';' + withGaps.join(';') + ';' +
+      `${s.parts.map((_, j) => `[g${j}]`).join('')}concat=n=${n}:v=0:a=1[cat];` +
+      `[cat]apad=pad_len=${Math.ceil((s.dur + 1) * SR)},atrim=0:${s.dur.toFixed(3)},` +
       `afade=t=out:st=${Math.max(0, s.dur - 0.03).toFixed(3)}:d=0.03[aout]`;
   }
 
   args.push(
-    '-filter_complex',
-    `[0:v]${vf}[vout];${afilter}`,
+    '-filter_complex', `[0:v]${vf}[vout];${afilter}`,
     '-map', '[vout]', '-map', '[aout]',
     '-t', s.dur.toFixed(3),
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p',
@@ -193,6 +196,4 @@ execFileSync(
     '-c', 'copy', '-movflags', '+faststart', final],
   { stdio: 'pipe' },
 );
-const outDur = probe(final);
-console.log(`  ✅ ${final} — ${outDur.toFixed(1)} с, ${(fs.statSync(final).size / 1048576).toFixed(1)} МБ`);
-console.log(`  (было ${totalIn.toFixed(1)} с, стало ${totalOut.toFixed(1)} с)`);
+console.log(`  ✅ ${final} — ${probe(final).toFixed(1)} с, ${(fs.statSync(final).size / 1048576).toFixed(1)} МБ`);
