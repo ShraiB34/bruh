@@ -138,8 +138,13 @@ const plan = items.map((it, i) => {
   const window = nextAt - startAt;
   // оставляем 0.12 с воздуха перед следующим слайдом
   const room = Math.max(0.2, window - 0.12);
-  const tempo = Math.max(1, speech / room);
-  if (tempo > 1.3) problems += 1;
+  // ВАЖНО: темп считается по окну ВСЕГДА, даже если фраза короне окна.
+  // Раньше здесь стоял Math.max(1, ...): если речь была длиннее окна, темп
+  // оставался 1.0, блок растягивался под фразу и ВЕСЬ ТАЙМЛАЙН СЪЕЗЖАЛ —
+  // именно поэтому слова переставали совпадать с субтитрами.
+  // atempo в старом ffmpeg принимает только 0.5-100
+  const tempo = Math.min(2.0, Math.max(0.5, speech / room));
+  if (tempo > 1.35) problems += 1;
   return { ...it, lead, speech, startAt, window, room, tempo };
 });
 
@@ -163,12 +168,13 @@ const parts = [];
 const seqLabels = [];
 plan.forEach((p, i) => {
   // Сколько звука реально есть в файле после обрезки тишины и ускорения.
-  // Сколько звука реально есть в файле после обрезки тишины и ускорения.
-  const real = Math.max(0.05, p.speech / p.tempo);
+  const real = Math.max(0.05, Math.min(p.speech / p.tempo, p.room));
   // Последняя фраза не должна упираться в самый конец: иначе её последний слог
   // висит на границе и звучит как обрыв. Оставляем 0.4 с воздуха.
   const isLast = i === plan.length - 1;
-  const blockLen = Math.max(p.window, 0.3) + (isLast ? 0.4 : 0);
+  // Блок ВСЕГДА равен окну до следующей фразы — иначе съезжает весь таймлайн.
+  // Для последней фразы блок тянем до конца видео (в конце будет тишина).
+  const blockLen = p.window + (isLast ? Math.max(0, videoDur - (p.startAt + p.window)) : 0);
   // afade на 25 мс убирает щелчок, если atrim всё-таки пришёлся на звук.
   const fadeAt = Math.max(0, real - 0.025);
   // apad pad_len — запас в сэмплах заведомо больше нужного;
