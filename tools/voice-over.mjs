@@ -90,7 +90,12 @@ function peakLevel(file) {
   return m ? Number(m[1]) : null;
 }
 
-const videoDur = probe(video);
+// Если видео нужно ускорить (videoSpeed), длина и все тайминги считаются
+// по ускоренной версии. Это нужно, когда речь короче видео и хочется
+// убрать длинные паузы, не добавляя лишнего текста.
+const rawVideoDur = probe(video);
+const videoSpeed = Number(cfg.videoSpeed || 1);
+const videoDur = rawVideoDur / videoSpeed;
 const gap = cfg.gap ?? 0.35;
 const items = cfg.cues.map((c) => {
   const file = path.join(dir, c.seg);
@@ -216,10 +221,10 @@ try {
       '-y',
       '-loglevel', 'error',
       ...inputs,
-      '-filter_complex', filter,
-      '-map', '0:v',
       '-map', '[aout]',
-      '-c:v', 'copy',
+      ...(videoSpeed > 1.001
+        ? ['-filter_complex', filter + `;[0:v]setpts=PTS/${videoSpeed.toFixed(4)}[vout]`, '-map', '[vout]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '23']
+        : ['-filter_complex', filter, '-map', '0:v', '-c:v', 'copy']),
       '-c:a', 'aac',
       '-b:a', '128k',
       '-ar', '44100',
