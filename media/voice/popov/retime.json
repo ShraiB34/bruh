@@ -3,12 +3,12 @@
   "tempo": 1,
   "air": 0.25,
   "region": {
-    "from": 4.97,
-    "to": 69.37
+    "from": 0,
+    "to": 68.1167
   },
   "audio": {
-    "from": 4.97,
-    "to": 69.37
+    "from": 0,
+    "to": 68.1167
   },
   "cards": [
     {
@@ -148,6 +148,12 @@
   ],
   "phrases": [
     {
+      "seg": "r00.mp3",
+      "cards": [
+        0
+      ]
+    },
+    {
       "seg": "r01.mp3",
       "cards": [
         1
@@ -226,5 +232,6 @@
         24
       ]
     }
-  ]
+  ],
+  "headSilent": true
 }
