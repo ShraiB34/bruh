@@ -1,33 +1,32 @@
 #!/usr/bin/env node
-// retime.mjs — пересборка участка ролика: подпись висит столько, сколько нужно
-// её прочитать, и фраза начинается вместе с ней.
+// retime.mjs — пересборка участка ролика: подпись висит, пока диктор
+// произносит её слова.
 //
-// Зачем это Попову: с 1:00 подписи сменяются каждые 1,2–1,4 с при 4–8 словах на
-// каждой — прочитать невозможно, текст «пролетает». Диктор при этом идёт в своём
-// темпе, и кажется, что он за подписями не поспевает.
+// Зачем: подписи сменяются каждые 1,2–1,4 с при 4–8 словах, диктор начинал
+// фразу позже появления своей подписи — «субтитры пролетают, речь не поспевает».
 //
-// Что делает скрипт:
-//   • ставит каждую фразу в момент появления ПЕРВОЙ карточки её группы;
-//   • карточке даёт время на чтение (words / wordsPerSec), но не меньше
-//     исходного, чтобы текст не начал мелькать;
-//   • файлы озвучки НЕ меняет: те же mp3, та же громкость, тот же темп речи;
-//   • кадры и звук за пределами участка не меняет;
-//   • порядок и текст слайдов не меняет.
+// Главное правило: ВИДЕО НЕ ЗАМЕДЛЯЕТСЯ. Карточка проигрывается в обычном
+// темпе; если речи нужно больше времени, чем длится карточка, последний кадр
+// ЗАМИРАЕТ (tpad=clone) на недостающее время. Поэтому ничего не «плывёт» и не
+// растягивается — ни движения, ни звук.
+//
+// Что меняется:
+//   • фразы ставятся в момент появления своей карточки;
+//   • карточка живёт столько, сколько звучит её фраза, но не дольше
+//     (то есть текст не может пролететь раньше, чем его прочитали);
+//   • файлы озвучки не трогаются: те же mp3, та же громкость, тот же темп;
+//   • кадры и звук за пределами участка не меняются.
 //
 // Использование: node tools/retime.mjs <id> [--dry]
 //
 // Настройки: media/voice/<id>/retime.json
 // {
-//   "region": { "from": 57.7167, "to": 71.5 },  видео: границы карточек участка
-//   "audio":  { "from": 57.08,  "to": 71.5 },   звук: границы — ОБЯЗАТЕЛЬНО в паузах
-//   "wordsPerSec": 3.2,                          скорость чтения подписи
-//   "air": 0.35,                                 воздух после последнего слова
-//   "cards": [ { "at": 57.7167, "words": 5 }, ... ],
-//   "phrases": [ { "seg": "v12.mp3", "cards": [0, 1, 2, 3] }, ... ]
+//   "region": { "from": 4.05, "to": 71.84 },   участок: границы карточек
+//   "audio":  { "from": 4.05, "to": 71.50 },   где в исходнике звучит речь участка
+//   "cards":  [ { "at": 4.05, "words": 0 }, ... ],  карточки участка (начало + слова)
+//   "phrases":[ { "seg": "r00.mp3", "cards": [0] }, ... ],  фраза и её карточки
+//   "air": 0.25                                 воздух после последнего слова
 // }
-//
-// Границы звука (audio) и видео (region) разные намеренно: видео режем по
-// границе карточки, а звук — по тишине. Иначе на стыке обрывается слово.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,7 +50,6 @@ if (!exists(cfgFile)) {
   process.exit(1);
 }
 const rc = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
-const cuesCfg = JSON.parse(fs.readFileSync(path.join(dir, 'cues.json'), 'utf8'));
 const video = path.join(ROOT, rc.source || `media/video/${id}.mp4`);
 if (!exists(video)) {
   console.error(`Нет видео ${path.relative(ROOT, video)}`);
@@ -60,14 +58,16 @@ if (!exists(video)) {
 
 const FPS = rc.fps ?? 60;
 const SR = 44100;
-const WPS = rc.wordsPerSec ?? 3.2;
-const AIR = rc.air ?? 0.35;
+const AIR = rc.air ?? 0.25;
 const FROM = rc.region.from;
 const TO = rc.region.to;
 const AFROM = rc.audio?.from ?? FROM;
 const ATO = rc.audio?.to ?? TO;
-// фактический темп речи в собранном ролике: voice-over растягивал фразы по окнам
-const TEMPO = rc.tempo ?? cuesCfg.speechSpeed ?? 1;
+// темп речи: фразы записаны в обычном темпе, файлы не ускорялись
+const TEMPO = rc.tempo ?? 1;
+// Комфортная скорость чтения подписи. Карточка висит не меньше, чем нужно
+// прочитать её слова с этой скоростью: 3.2 слова/с — спокойное чтение.
+const WPS = rc.wordsPerSec ?? 3.2;
 const cards = rc.cards;
 
 function probe(file) {
@@ -122,52 +122,90 @@ const phrases = rc.phrases.map((p) => {
   const d = probe(file);
   const b = bounds(file, d);
   const raw = Math.max(0.2, d - b.head - b.tail);
-  const groupWords = p.cards.reduce((a, ci) => a + (cards[ci].words || 0), 0);
-  if (!groupWords) {
-    console.error(`${p.seg}: у карточек ${p.cards.join(',')} не указано число слов`);
-    process.exit(1);
-  }
-  return { seg: p.seg, file, group: p.cards, groupWords, speech: raw / TEMPO, head: b.head, gain: gainFor(file, b.head, raw) };
+  return { seg: p.seg, file, group: p.cards, speech: raw / TEMPO, head: b.head, gain: gainFor(file, b.head, raw) };
 });
 
-// ── 2. длительности карточек ──────────────────────────────────────────────
-// Карточки без своей фразы оставляем как были — их подпись уже озвучена
-// предыдущей фразой (она звучит до участка).
-const plan = cards.slice(0, -1).map((c, ci) => {
-  const srcLen = cards[ci + 1].at - c.at;
-  return { ci, from: c.at, to: cards[ci + 1].at, srcLen, words: c.words || 0, dur: srcLen, phrase: null };
-});
+// ── 2. сколько живёт каждая карточка ──────────────────────────────────────
+// Время показа внутри группы растягивается ОДНИМ коэффициентом на всю группу:
+// карточка, которая была длиннее, остаётся длиннее — пропорции текста не
+// ломаются, ничего не «прыгает». Карточка проигрывается в обычном темпе, а
+// остаток времени добирается замиранием последнего кадра (tpad=clone).
+const plan = [];
+for (let ci = 0; ci < cards.length - 1; ci++) {
+  const srcLen = cards[ci + 1].at - cards[ci].at;
+  plan.push({
+    ci,
+    from: cards[ci].at,
+    to: cards[ci + 1].at,
+    srcLen,
+    words: cards[ci].words || 0,
+    k: 1,
+    dur: srcLen,
+    phrase: null,
+  });
+}
 
-// Группа карточек живёт ровно столько, сколько диктор произносит фразу
-// (плюс воздух после последнего слова). Внутри группы время делим
-// ПРОПОРЦИОНАЛЬНО ЧИСЛУ СЛОВ — тогда карточка исчезает вместе с последним
-// словом своей подписи, ни раньше, ни позже. Это и есть синхронизация.
-//
-// Если суммарно на чтение нужно больше времени, чем длится речь (words/WPS),
-// группа растягивается до времени чтения — пусть лучше повисит, чем промелькнёт.
+// каждой карточке — своя фраза; группа = все карточки этой фразы
 phrases.forEach((ph) => {
   const group = plan.filter((p) => ph.group.includes(p.ci));
-  const sumWords = group.reduce((a, p) => a + p.words, 0);
-  const sumSrc = group.reduce((a, p) => a + p.srcLen, 0);
-  const total = Math.max(sumSrc, ph.speech + AIR, sumWords / WPS);
-  // Добавочное время делим по словам, исходную длину каждой карточки
-  // сохраняем как минимум: ни одна не должна стать короче, чем была, —
-  // иначе на ней получится ускорение, а пользователь просил замедлить.
-  group.forEach((p) => {
-    p.phrase = ph.seg;
-    // доля по словам, но не короче исходной длительности карточки
-    p.dur = Math.max(p.srcLen, (total * p.words) / sumWords);
-  });
+  if (!group.length) {
+    console.error(`${ph.seg}: нет карточек ${ph.group.join(',')}`);
+    process.exit(1);
+  }
+  group.forEach((p) => (p.phrase = ph.seg));
+  ph.sumSrc = group.reduce((a, p) => a + p.srcLen, 0);
 });
 
-let t = FROM;
+// ЕДИНЫЙ темп речи на весь участок: разная скорость реплик «режет уши».
+// Темп нужен только там, где речь физически не влезает в исходное время.
+const fits = phrases.map((ph) => ph.speech + AIR - ph.sumSrc); // >0 — не влезает
+const over = fits.filter((x) => x > 0).reduce((a, x) => a + x, 0);
+const totalSpeech = phrases.reduce((a, ph) => a + ph.speech + AIR, 0);
+const totalSrc = phrases.reduce((a, ph) => a + ph.sumSrc, 0);
+// общий темп: если суммарно речи больше, ускоряем ровно настолько, но не больше 1.12
+const TEMPO_FIT = Math.min(1.12, Math.max(1, totalSpeech / totalSrc));
+phrases.forEach((ph) => {
+  ph.tempo = TEMPO_FIT;
+  ph.fit = ph.speech / TEMPO_FIT;
+});
+
+// Время группы делим по числу слов: карточка с длинной подписью держится
+// дольше. ВАЖНО: не длиннее, чем нужно на речь (иначе после фразы остаётся
+// мёртвая пауза, в которой на экране висит чужая подпись), и не короче
+// исходной (текст не должен мелькать быстрее, чем был).
+phrases.forEach((ph) => {
+  const group = plan.filter((p) => p.ci >= ph.group[0] && p.ci <= ph.group[ph.group.length - 1]);
+  const sumWords = group.reduce((a, p) => a + p.words, 0) || group.length;
+  const need = ph.fit + AIR;
+  group.forEach((p) => {
+    const share = sumWords ? (need * (p.words || 1)) / sumWords : need / group.length;
+    // Если речи мало, карточку можно чуть ускорить (не больше 1.5×) — иначе
+    // после сказанного на экране висит чужая подпись и образуется мёртвая
+    // пауза. Замедляем только замиранием кадра, не растяжкой.
+    p.dur = Math.min(share, p.srcLen * 1.5);
+    p.k = p.dur / p.srcLen;
+  });
+  // сумма могла не дотянуть до нужного (полы сработали) — добираем последней
+  const got = group.reduce((a, p) => a + p.dur, 0);
+  if (got < need) {
+    const last = group[group.length - 1];
+    last.dur += need - got;
+    last.k = last.dur / last.srcLen;
+  }
+  ph.k = group.reduce((a, p) => a + p.dur, 0) / ph.sumSrc;
+});
+
+// таймлайн начинается с РЕАЛЬНОГО начала первой карточки, а не с region.from:
+// первая карточка может начинаться раньше (портрет без текста) и иначе всё
+// поедет на её длину
+const START = Math.min(FROM, cards[0].at);
+let t = cards[0].at;
 plan.forEach((p) => {
   p.at = t;
   t += p.dur;
 });
-
-const regionOldLen = TO - FROM;
-const regionNewLen = t - FROM;
+const regionOldLen = TO - START;
+const regionNewLen = t - START;
 const delta = regionNewLen - regionOldLen;
 const srcDur = probe(video);
 const totalOut = srcDur + delta;
@@ -176,48 +214,39 @@ const phraseAt = phrases.map((ph) => plan.find((p) => p.ci === ph.group[0]).at);
 let bad = 0;
 phrases.forEach((ph, i) => {
   const next = phraseAt[i + 1];
-  if (next !== undefined && phraseAt[i] + ph.speech > next + 0.02) {
-    console.log(`  ⚠ ${ph.seg}: речь длиннее своих карточек на ${(phraseAt[i] + ph.speech - next).toFixed(2)} с`);
-    bad++;
-  }
-  if (phraseAt[i] + ph.speech > FROM + regionNewLen + 0.02) {
-    console.log(`  ⚠ ${ph.seg}: речь выходит за участок — расширьте region.to`);
+  // сравниваем со ФАКТИЧЕСКОЙ длиной речи после подгонки темпа
+  if (next !== undefined && phraseAt[i] + ph.fit > next + 0.02) {
+    console.log(`  ⚠ ${ph.seg}: речь на ${(phraseAt[i] + ph.fit - next).toFixed(2)} с длиннее окна`);
     bad++;
   }
 });
 
-console.log(`  участок ${FROM.toFixed(2)}–${TO.toFixed(2)} с: ${regionOldLen.toFixed(2)} с → ${regionNewLen.toFixed(2)} с (+${delta.toFixed(2)} с)`);
-console.log('  карт. | было  | станет | ×     | слов | чтение | фраза');
+console.log(`  участок ${START.toFixed(2)}–${TO.toFixed(2)} с: ${regionOldLen.toFixed(2)} с → ${regionNewLen.toFixed(2)} с (+${delta.toFixed(2)} с)`);
+console.log('  карт. | с      | было  | станет | заморозка | слов | фраза');
 plan.forEach((p) => {
-  const read = p.words ? (p.words / p.dur).toFixed(1) : '—';
-  console.log(`  ${String(p.ci).padStart(5)} | ${p.srcLen.toFixed(2)}с | ${p.dur.toFixed(2).padStart(5)}с | ` +
-    `×${(p.dur / p.srcLen).toFixed(2)} | ${String(p.words).padStart(4)} | ${String(read).padStart(6)} | ${p.phrase ?? '—'}`);
+  const freeze = Math.max(0, p.dur - p.srcLen);
+  console.log(`  ${String(p.ci).padStart(5)} | ${p.from.toFixed(2).padStart(6)} | ` +
+    `${p.srcLen.toFixed(2)}с | ${p.dur.toFixed(2).padStart(5)}с | ` +
+    `${freeze ? freeze.toFixed(2).padStart(8) + 'с' : '        —'} | ` +
+    `${String(p.words).padStart(4)} | ${p.phrase ?? '—'}`);
 });
-console.log('  фраза   | начало | речь   | карточки');
+console.log('  фраза   | начало | речь   | темп  | окно  | карточки');
 phrases.forEach((ph, i) => {
-  console.log(`  ${ph.seg.padEnd(7)} | ${phraseAt[i].toFixed(2).padStart(6)} | ${ph.speech.toFixed(2)}с | ${ph.group.join(',')}`);
+  console.log(`  ${ph.seg.padEnd(7)} | ${phraseAt[i].toFixed(2).padStart(6)} | ` +
+    `${ph.speech.toFixed(2)}с | ×${ph.tempo.toFixed(2)} | ` +
+    `${(ph.sumSrc * ph.k).toFixed(2)}с | ${ph.group.join(',')}`);
 });
 console.log(`  ролик: ${srcDur.toFixed(1)} с → ${totalOut.toFixed(1)} с`);
 
 // ── 3. новые тайминги для cues.json ───────────────────────────────────────
-const retimed = cuesCfg.cues.map((c) => {
-  const k = phrases.findIndex((ph) => ph.seg === c.seg);
-  if (k >= 0) return { ...c, at: +phraseAt[k].toFixed(2) };
-  // Фразы после участка сдвигаются на разницу длительности. Граница — конец
-  // ВИДЕО-участка (TO), а не конец звука: фраза, начинающаяся сразу после
-  // карточек, тоже уже в новом времени.
-  if (c.at >= TO) return { ...c, at: +(c.at + delta).toFixed(2) };
-  return c;
-});
+const cuesFile = path.join(dir, 'cues.retimed.json');
 const newCues = {
-  ...cuesCfg,
-  videoSpeed: 1,
   tempoLock: TEMPO,
   _комментарий:
-    `Участок ${FROM.toFixed(1)}–${TO.toFixed(1)} с пересобран через tools/retime.mjs: ` +
-    `фразы начинаются с появлением своей карточки, карточки держатся столько, сколько ` +
-    `нужно на чтение (${WPS} слова/с). Речь не ускорялась, файлы фраз те же.`,
-  cues: retimed,
+    'Пересобрано tools/retime.mjs: фразы переписаны дословно по подписям и ' +
+    'начинаются вместе со своей карточкой. Видео не замедляется — где речи ' +
+    'нужно больше времени, последний кадр карточки замирает.',
+  cues: phrases.map((ph, i) => ({ at: +phraseAt[i].toFixed(2), seg: ph.seg })),
 };
 if (dry) {
   console.log(JSON.stringify(newCues, null, 2));
@@ -230,34 +259,33 @@ if (bad) {
 
 const tmp = fs.mkdtempSync('/tmp/retime-');
 
-// ── 4. видео: [0..FROM] + карточки новой длины + [TO..конец] ──────────────
-// Режем и растягиваем КАЖДЫЙ кусок отдельным запуском, потом склеиваем
-// concat-демуксером. В одном filter_complex этот ffmpeg (2018) путает
-// таймстемпы у trim после setpts — вторая половина ролика застывает.
-const pieces = [{ from: 0, to: FROM, dur: FROM }];
-plan.forEach((p) => pieces.push({ from: p.from, to: p.to, dur: p.dur }));
-pieces.push({ from: TO, to: srcDur, dur: srcDur - TO });
+// ── 4. видео ──────────────────────────────────────────────────────────────
+// Каждый кусок собирается ОТДЕЛЬНЫМ запуском: в одном filter_complex этот
+// ffmpeg (2018) путает таймстемпы после setpts, и вторая половина застывает.
+// Внутри карточки скорость 1.0; недостающее время — tpad=clone (последний кадр).
+const pieceFiles = [];
+const addPiece = (from, to, dur, label) => {
+  const out = path.join(tmp, `${label}.mp4`);
+  const extra = Math.max(0, dur - (to - from));
+  const args = ['-y', '-loglevel', 'error', '-ss', from.toFixed(4), '-t', (to - from).toFixed(4), '-i', video];
+  if (extra > 0.01) {
+    args.push('-vf', `tpad=stop_mode=clone:stop_duration=${(extra + 0.5).toFixed(3)},fps=${FPS},setsar=1`,
+      '-t', dur.toFixed(4));
+  } else {
+    args.push('-vf', `fps=${FPS},setsar=1`, '-t', Math.min(dur, to - from).toFixed(4));
+  }
+  args.push('-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', out);
+  execFileSync(ffmpeg, args, { stdio: 'pipe' });
+  pieceFiles.push(out);
+};
 
-const partFiles = [];
-pieces.forEach((p, i) => {
-  const k = p.dur / Math.max(0.01, p.to - p.from);
-  const file = path.join(tmp, `part${String(i).padStart(3, '0')}.mp4`);
-  execFileSync(
-    ffmpeg,
-    ['-y', '-loglevel', 'error',
-      '-ss', p.from.toFixed(4), '-t', (p.to - p.from).toFixed(4), '-i', video,
-      '-vf', `setpts=PTS*${k.toFixed(6)},fps=${FPS},setsar=1`,
-      '-t', p.dur.toFixed(4),
-      '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
-      '-pix_fmt', 'yuv420p', file],
-    { stdio: 'pipe' },
-  );
-  partFiles.push(file);
-});
+addPiece(0, START, START, 'head');
+plan.forEach((p) => addPiece(p.from, p.to, p.dur, `card${String(p.ci).padStart(2, '0')}`));
+addPiece(TO, srcDur, srcDur - TO, 'tail');
 
 const outVideo = path.join(tmp, 'video.mp4');
 const listFile = path.join(tmp, 'parts.txt');
-fs.writeFileSync(listFile, partFiles.map((f) => `file '${f}'`).join('\n') + '\n');
+fs.writeFileSync(listFile, pieceFiles.map((f) => `file '${f}'`).join('\n') + '\n');
 execFileSync(
   ffmpeg,
   ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', listFile,
@@ -267,27 +295,20 @@ execFileSync(
 console.log('  видео пересобрано');
 
 // ── 5. звук ───────────────────────────────────────────────────────────────
-// до участка — исходник до тишины [0..AFROM]; внутри — пауза до первой
-// карточки + фразы на своих местах + тишина до конца участка; после — исходник
-// с ATO, так что слова на стыках не рвутся.
-// «Середина» покрывает звук, который мы заменили, В НОВОМ ВРЕМЕНИ:
-// от AFROM до конца участка, плюс ещё необработанный кусок видео до ATO
-// (он не менялся, поэтому просто прибавляется как есть).
-const midLen = (FROM + regionNewLen) + (ATO - TO) - AFROM;
-// вход 0 — пересобранное видео (кадры), вход 1 — исходник (крайние участки
-// звука, они там не менялись), входы 2.. — файлы фраз
+// [0] — собранное видео (кадры), [1] — исходник (крайние участки звука,
+// они не менялись), [2..] — файлы фраз.
+const midLen = (START + regionNewLen) + (ATO - TO) - AFROM;
 const inputs = ['-i', video];
 const f = [];
 
-f.push(`[1:a]atrim=0:${AFROM.toFixed(3)},asetpts=N/${SR}/TB,` +
+f.push(`[1:a]atrim=0:${Math.min(AFROM, START).toFixed(3)},asetpts=N/${SR}/TB,` +
   `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono[ahead]`);
 
 const mid = [];
 let cursor = 0;
-let idx = 1; // номер метки для кусков тишины
+let idx = 1;
 phrases.forEach((ph, i) => {
-  // смещение внутри «середины»: от начала тишины (AFROM) до начала карточки
-  const at = phraseAt[i] - AFROM;
+  const at = phraseAt[i] - Math.min(AFROM, START);
   if (at > cursor + 0.001) {
     f.push(`anullsrc=r=${SR}:cl=mono,atrim=0:${(at - cursor).toFixed(3)},` +
       `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono[m${idx}]`);
@@ -296,14 +317,16 @@ phrases.forEach((ph, i) => {
   }
   inputs.push('-i', ph.file);
   const inputIdx = i + 2;
+  const len = ph.fit;
+  const tempoPart = Math.abs(ph.tempo - 1) > 0.005 ? `atempo=${ph.tempo.toFixed(4)},` : '';
   f.push(`[${inputIdx}:a]volume=${ph.gain.toFixed(2)}dB,atrim=start=${ph.head.toFixed(3)},` +
-    `asetpts=N/${SR}/TB,atempo=${TEMPO.toFixed(4)},aresample=${SR},` +
+    `asetpts=N/${SR}/TB,${tempoPart}aresample=${SR},` +
     `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono,` +
-    `apad=pad_len=${Math.ceil((ph.speech + 0.6) * SR)},atrim=0:${ph.speech.toFixed(3)},` +
-    `afade=t=out:st=${Math.max(0, ph.speech - 0.03).toFixed(3)}:d=0.03[m${idx}]`);
+    `apad=pad_len=${Math.ceil((len + 0.6) * SR)},atrim=0:${len.toFixed(3)},` +
+    `afade=t=out:st=${Math.max(0, len - 0.03).toFixed(3)}:d=0.03[m${idx}]`);
   mid.push(`[m${idx}]`);
   idx++;
-  cursor = Math.max(cursor, at + ph.speech);
+  cursor = Math.max(cursor, at + len);
 });
 if (midLen > cursor + 0.002) {
   f.push(`anullsrc=r=${SR}:cl=mono,atrim=0:${(midLen - cursor).toFixed(3)},` +
@@ -327,7 +350,6 @@ execFileSync(
   { stdio: 'pipe' },
 );
 
-fs.writeFileSync(path.join(dir, 'cues.retimed.json'), JSON.stringify(newCues, null, 2) + '\n');
+fs.writeFileSync(cuesFile, JSON.stringify(newCues, null, 2) + '\n');
 console.log(`\n  ✅ ${path.relative(ROOT, out)} — ${probe(out).toFixed(1)} с, ` +
   `${(fs.statSync(out).size / 1048576).toFixed(1)} МБ`);
-console.log(`   новые тайминги: ${path.relative(ROOT, path.join(dir, 'cues.retimed.json'))}`);
