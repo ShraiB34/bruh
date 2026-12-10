@@ -566,6 +566,64 @@ function writePages() {
   }
 }
 
+// ── страница-образец ───────────────────────────────────────────────────────
+// Временная страница для согласования правок: показывает ролик из
+// media/video/<id>-retimed.mp4, не меняя саму карточку. Ссылки внутри
+// страницы — ОТНОСИТЕЛЬНЫЕ (video лежит рядом с index.html): если приписать
+// папку, плеер запросит /preview/preview/<файл> и ничего не проиграет.
+function writePreview() {
+  const dir = path.join(publicDir, 'preview');
+  ensureDir(dir);
+  const items2 = [];
+  for (const it of items) {
+    const src = path.join(ROOT, 'media/video', `${it.id}-retimed.mp4`);
+    if (!exists(src)) continue;
+    copyFile(src, path.join(dir, `${it.id}.mp4`));
+    items2.push({ id: it.id, title: it.title, size: fs.statSync(src).size });
+  }
+  if (!items2.length) return;
+  const blocks = items2
+    .map(
+      (x) => `
+    <section>
+      <h2>${escapeHtml(x.title)}</h2>
+      <p class="meta">образец · ${humanSize(x.size)}</p>
+      <video src="${x.id}.mp4" controls playsinline preload="metadata"></video>
+    </section>`,
+    )
+    .join('\n');
+  fs.writeFileSync(
+    path.join(dir, 'index.html'),
+    `<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d0f12">
+  <title>Образец правки · ${escapeHtml(siteTitle)}</title>
+  <style>
+    body{margin:0;padding:18px;background:#0d0f12;color:#e8eaed;
+         font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+    h1{font-size:19px;margin:0 0 6px}
+    .lead{color:#9aa0a6;font-size:14px;margin:0 0 20px}
+    section{margin:0 0 28px}
+    h2{font-size:16px;margin:0 0 2px;color:#fff}
+    .meta{color:#9aa0a6;font-size:13px;margin:0 0 10px}
+    video{width:100%;max-width:420px;border-radius:12px;display:block;background:#000}
+    a{color:#ff8a5c}
+  </style>
+</head>
+<body>
+  <h1>Образец правки</h1>
+  <p class="lead">Это предпросмотр для согласования. Сами карточки на сайте пока не менялись.</p>
+${blocks}
+  <p class="lead" style="margin-top:24px"><a href="../">← вернуться в галерею</a></p>
+</body>
+</html>
+`,
+  );
+}
+
 function writeQr() {
   for (const it of items) {
     fs.writeFileSync(path.join(publicDir, 'qr', `${it.id}.svg`), qrSvg(itemUrl(baseUrl, it.id), { size: 1024 }));
@@ -644,6 +702,7 @@ async function main() {
   writeJsonData();
   writePages();
   writeQr();
+  writePreview();
 
   printSummary(targetResults);
 }
