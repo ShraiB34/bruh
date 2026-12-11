@@ -87,14 +87,18 @@ function bounds(file, dur) {
     { encoding: 'utf8' },
   );
   const err = r.stderr || '';
-  const beginsAtZero = /silence_start: 0(\.0+)?\s/.test(err);
-  const head = beginsAtZero ? Number((err.match(/silence_end: ([0-9.]+)/) || [])[1] ?? 0) : 0;
-  const ends = [...err.matchAll(/silence_end: ([0-9.]+)/g)].map((m) => Number(m[1]));
-  const lastEnd = ends.length ? ends[ends.length - 1] : dur;
-  return {
-    head: Math.min(head, dur * 0.5),
-    tail: Math.min(Math.max(0, dur - lastEnd), dur * 0.5),
-  };
+  // Разбираем события ПО ПОРЯДКУ. Раньше «хвост» брался от последнего
+  // silence_end: если файл заканчивается речью, последним событием оказывалась
+  // пауза из СЕРЕДИНЫ, и весь остаток считался тишиной и отрезался —
+  // это и обрывало фразы на полуслове.
+  const ev = [...err.matchAll(/silence_(start|end): ([0-9.]+)/g)]
+    .map((m) => ({ kind: m[1], t: Number(m[2]) }));
+  const head = ev[0]?.kind === 'start' && ev[0].t < 0.01
+    ? Math.min(ev[1]?.kind === 'end' ? ev[1].t : 0, dur * 0.5) : 0;
+  const lastEv = ev[ev.length - 1];
+  const tail = lastEv?.kind === 'start'
+    ? Math.min(Math.max(0, dur - lastEv.t), dur * 0.5) : 0;
+  return { head, tail };
 }
 
 // Громкость выравниваем по средней громкости РЕЧИ (как в voice-over.mjs):
@@ -178,7 +182,10 @@ phrases.forEach((ph) => {
   ph.delay = typeof typed === 'number' ? Math.max(0, typed - first.at) : 0;
 });
 phrases.forEach((ph) => {
-  ph.tempo = TEMPO_FIT;
+  // Скорость звука и длина окна обязаны считаться от ОДНОГО темпа: раньше окно
+  // считалось по TEMPO, а звук ускорялся на TEMPO_FIT (=1), из-за чего каждая
+  // реплика не влезала в окно и обрывалась.
+  ph.tempo = TEMPO * TEMPO_FIT;
   ph.fit = ph.speech * TEMPO_FIT;
 });
 
@@ -254,7 +261,7 @@ const regionOldLen = TO_TAIL - START;
 const regionNewLen = t - START;
 const delta = regionNewLen - regionOldLen;
 const srcDur = probe(video);
-const totalOut = srcDur + delta;
+let totalOut = srcDur + delta;
 // Речь начинается вместе со своей карточкой. Но если в исходнике подпись
 // ДОПЕЧАТЫВАЕТСЯ (анимация появления текста), произносить фразу раньше, чем
 // текст дописан, бессмысленно: на экране ещё «АЛЕКСАНДР ГРЭМ БЕЛЛ, РОДИВШИЙСЯ»,
@@ -279,6 +286,9 @@ phrases.forEach((ph, i) => {
   }
 });
 
+// ролик не должен быть короче последней реплики (иначе её срежет atrim)
+const lastEnd = phraseAt[phraseAt.length - 1] + phrases[phrases.length - 1].fit + 0.15;
+if (lastEnd > totalOut) totalOut = lastEnd;
 console.log(`  участок ${START.toFixed(2)}–${TO.toFixed(2)} с: ${regionOldLen.toFixed(2)} с → ${regionNewLen.toFixed(2)} с (+${delta.toFixed(2)} с)`);
 console.log('  карт. | с      | было  | станет | заморозка | слов | фраза');
 plan.forEach((p) => {
@@ -326,6 +336,31 @@ const tmp = fs.mkdtempSync('/tmp/retime-');
 // Каждый кусок — отдельный запуск: в одном filter_complex этот ffmpeg (2018)
 // путает таймстемпы после setpts, и вторая половина ролика застывает.
 const pieceFiles = [];
+// Находим НЕПОДВИЖНЫЕ участки в исходнике: кадр не меняется больше 0.08с.
+// Возвращает список [начало, конец] в секундах.
+function stillRuns(from, to) {
+  const fps = 10;
+  const tmpRaw = path.join(tmp, 'still.raw');
+  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-ss', from.toFixed(3),
+    '-t', (to - from).toFixed(3), '-i', video,
+    '-vf', `scale=116:172,format=gray,fps=${fps}`, '-f', 'rawvideo', tmpRaw], { stdio: 'pipe' });
+  const buf = fs.readFileSync(tmpRaw);
+  const N = 116 * 172;
+  const n = Math.floor(buf.length / N);
+  const d = (a, b) => {
+    let c = 0;
+    for (let i = 0; i < N; i++) if (Math.abs(buf[a * N + i] - buf[b * N + i]) > 18) c++;
+    return (100 * c) / N;
+  };
+  const runs = [];
+  let s = 0;
+  for (let i = 1; i < n; i++) {
+    if (d(i - 1, s) > 0.05) { runs.push([s, i]); s = i; }
+  }
+  runs.push([s, n]);
+  return runs.filter(([a, b]) => (b - a) / fps > 0.35).map(([a, b]) => [from + a / fps, from + b / fps]);
+}
+
 const addPiece = (from, to, dur, label, piece = {}) => {
   const out = path.join(tmp, `${label}.mp4`);
   const srcLen = Math.max(0.02, to - from);
@@ -353,6 +388,28 @@ const addPiece = (from, to, dur, label, piece = {}) => {
   // статичным кадрам (текст, фото, схема) можно добирать время удержанием
   // последнего кадра; живым — нет, поэтому им разрешено более сильное замедление
   const MAX_SLOW = piece.cfgSlow ?? (piece.still ? 1.10 : (rc.maxSlow ?? 1.35));
+  // Если карточка нужна намного дольше исходной, замедлять её нельзя — движение
+  // станет незаметным и это читается как стоп-кадр («слайд-шоу»). Вместо этого
+  // повторяем кусок несколько раз: картинка продолжает жить.
+  if (!piece.still && k > MAX_SLOW * 1.05) {
+    const passes = Math.ceil(k / MAX_SLOW);
+    const slowOne = k / passes; // замедление внутри одного прохода
+    const oneFile = path.join(tmp, `${label}-loop1.mp4`);
+    const pf = [];
+    if (Math.abs(slowOne - 1) < 0.002) pf.push(`fps=${FPS}`);
+    else pf.push(`setpts=(PTS-STARTPTS)*${slowOne.toFixed(6)}`, `fps=${FPS}`);
+    pf.push('setsar=1');
+    execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-ss', from.toFixed(4), '-t', srcLen.toFixed(4),
+      '-i', video, '-vf', pf.join(','), '-an', '-c:v', 'libx264', '-preset', 'veryfast',
+      '-crf', '20', '-pix_fmt', 'yuv420p', oneFile], { stdio: 'pipe' });
+    const lst = path.join(tmp, `${label}-loop.txt`);
+    fs.writeFileSync(lst, Array(passes).fill(`file '${oneFile}'`).join('\n') + '\n');
+    const outLoop = path.join(tmp, `${label}-looped.mp4`);
+    execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', lst,
+      '-t', dur.toFixed(4), '-c', 'copy', outLoop], { stdio: 'pipe' });
+    pieceFiles.push(outLoop);
+    return;
+  }
   const slow = Math.min(k, MAX_SLOW);
   const extra = Math.max(0, dur - srcLen * slow);
   const parts = [];
@@ -374,6 +431,22 @@ const addPiece = (from, to, dur, label, piece = {}) => {
 if (START > 0.05) addPiece(0, START, START, 'head');
 plan.forEach((p) => addPiece(p.from, p.to, p.dur, `card${String(p.ci).padStart(2, '0')}`, p));
 addPiece(TO_TAIL, srcDur, srcDur - TO_TAIL, 'tail');
+// Речь может длиться дольше видео: в самом конце ролик должен ещё идти, пока
+// диктор договаривает последнюю фразу. Здесь единственное место, где картинка
+// замирает, — на финальном кадре, и только если иначе фразу срежет.
+const outSoFar = pieceFiles.reduce((a, f) => a + probe(f), 0);
+const lackVideo = Math.max(0, lastEnd + 0.15 - outSoFar);
+if (lackVideo > 0.05) {
+  const lastShot = path.join(tmp, 'final-hold.png');
+  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-ss', String(srcDur - 0.5), '-i', video,
+    '-frames:v', '1', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1', lastShot], { stdio: 'pipe' });
+  const holdOut = path.join(tmp, 'final-hold.mp4');
+  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-loop', '1', '-i', lastShot,
+    '-t', lackVideo.toFixed(3), '-vf', `fps=${FPS},setsar=1`, '-c:v', 'libx264',
+    '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', holdOut], { stdio: 'pipe' });
+  pieceFiles.push(holdOut);
+  console.log(`  финальный кадр держится ещё ${lackVideo.toFixed(2)} с — чтобы реплика не оборвалась`);
+}
 
 const outVideo = path.join(tmp, 'video.mp4');
 const listFile = path.join(tmp, 'parts.txt');
@@ -398,7 +471,14 @@ const IN = []; // индекс входа для видео/начала/хво�
 // вход 0 — собранное видео
 // вход 1 — исходник (его звук нужен в начале)
 // вход 2 — исходник (хвост) — читаем дважды, чтобы не тянуть общий фильтр
-const midLen = (START + regionNewLen) + (ATO - TO) - START;
+// Дорожка должна быть не короче последней реплики: иначе её срежет atrim
+// на границе участка — из-за этого пропадал конец последней фразы.
+// midLen — в координатах выхода (как и phraseAt), поэтому START здесь НЕ вычитаем:
+// иначе дорожка получалась короче последней реплики ровно на длину заставки,
+// и конец последней фразы срезало.
+const speechNeed = phraseAt[phraseAt.length - 1] + phrases[phrases.length - 1].fit + 0.15;
+const midLen = Math.max((START + regionNewLen) + (ATO - TO) - START, speechNeed);
+
 
 const startAudio = Math.min(AFROM, START);
 
