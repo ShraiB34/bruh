@@ -142,6 +142,7 @@ for (let ci = 0; ci < cards.length - 1; ci++) {
     to: cards[ci + 1].at,
     srcLen,
     words: cards[ci].words || 0,
+    still: cards[ci].still ?? (rc.stillFrom !== undefined ? ci < rc.stillFrom : false),
     k: 1,
     dur: srcLen,
     phrase: null,
@@ -168,18 +169,44 @@ phrases.forEach((ph) => {
   ph.fit = ph.speech * TEMPO_FIT;
 });
 
-// Время карточек. Единственный источник времени — РЕЧЬ. Никаких «дыр»
-// (пауза после реплики ровно air, не больше), никаких стоячих кадров и
-// никакого отставания речи: время каждой карточки = доля её реплики,
-// пропорционально исходной длине карточки.
-//   • речь короче исходного монтажа → картинка идёт быстрее (монтаж плотнее);
-//   • речь длиннее → картинка идёт медленнее, но плавно, через setpts.
-// Ни заморозок, ни провалов: и то и другое видно и на слух, и на глаз.
+// Время карточек. Источник времени — РЕЧЬ, но у неё есть разумные пределы:
+// оживить статичный кадр можно только замедлением, а сильное замедление
+// видно как «стоп-кадр». Поэтому:
+//   • каждая карточка может замедлиться не больше, чем до SPEED_SLOW×
+//     исходной длины, и ускориться не больше, чем до исходной ÷ SPEED_FAST;
+//   • что не влезло в эти пределы — уходит в заморозку последнего кадра,
+//     а она допустима только на карточках БЕЗ движения (фото, логотип, схема);
+//     на «живых» карточках при этом растягивается время удержания, но не темп.
+const SPEED_SLOW = rc.speedSlow ?? 1.30;
+const SPEED_FAST = rc.speedFast ?? 1.60;
+const LIVE_PENALTY = rc.livePenalty ?? 2.2;
+
 phrases.forEach((ph) => {
   const group = plan.filter((p) => p.ci >= ph.group[0] && p.ci <= ph.group[ph.group.length - 1]);
   const sumSrc = group.reduce((a, p) => a + p.srcLen, 0) || group.length;
   const budget = ph.fit + AIR;
-  group.forEach((p) => (p.dur = budget * (p.srcLen / sumSrc)));
+  // «вес» карточки: без движения она дешевле, поэтому ей достанется больше
+  // времени, а живой карточке — меньше (её темп берегём)
+  group.forEach((p) => {
+    p.w = (p.srcLen || 0.3) * (p.still ? 1 : LIVE_PENALTY);
+    p.lo = p.srcLen / SPEED_FAST;
+    p.hi = p.srcLen * (p.still ? 99 : SPEED_SLOW);
+  });
+  const sumW = group.reduce((a, p) => a + p.w, 0) || group.length;
+  group.forEach((p) => (p.dur = budget * (p.w / sumW)));
+  // подтягиваем в пределы «водой», остаток — в заморозку статичным
+  for (let guard = 0; guard < 6; guard++) {
+    let left = 0;
+    const free = [];
+    group.forEach((p) => {
+      if (p.dur < p.lo) { left -= p.lo - p.dur; p.dur = p.lo; }
+      else if (p.dur > p.hi) { left += p.dur - p.hi; p.dur = p.hi; }
+      else free.push(p);
+    });
+    if (Math.abs(left) < 0.01 || !free.length) break;
+    const sumFW = free.reduce((a, p) => a + p.w, 0) || free.length;
+    free.forEach((p) => (p.dur += left * (p.w / sumFW)));
+  }
   const got = group.reduce((a, p) => a + p.dur, 0);
   ph.k = got / (ph.sumSrc || 1);
   ph.window = got;
@@ -276,10 +303,19 @@ const pieceFiles = [];
 const addPiece = (from, to, dur, label) => {
   const out = path.join(tmp, `${label}.mp4`);
   const srcLen = Math.max(0.02, to - from);
-  const k = dur / srcLen; // >1 — медленнее, <1 — быстрее
-  const vf = Math.abs(k - 1) < 0.002
-    ? `fps=${FPS},setsar=1`
-    : `setpts=(PTS-STARTPTS)*${k.toFixed(6)},fps=${FPS},setsar=1`;
+  // k — во сколько раз дольше живёт карточка. Замедляем не сильнее MAX_SLOW:
+  // сильное замедление живого кадра читается как «видео зависло». Остаток
+  // добираем удержанием последнего кадра (tpad) — это отдельный приём.
+  const k = dur / srcLen;
+  const MAX_SLOW = rc.maxSlow ?? 1.30;
+  const slow = Math.min(k, MAX_SLOW);
+  const extra = Math.max(0, dur - srcLen * slow);
+  const parts = [];
+  if (Math.abs(slow - 1) < 0.002) parts.push(`fps=${FPS}`);
+  else parts.push(`setpts=(PTS-STARTPTS)*${slow.toFixed(6)}`, `fps=${FPS}`);
+  if (extra > 0.02) parts.push(`tpad=stop_mode=clone:stop_duration=${(extra + 0.4).toFixed(3)}`);
+  parts.push('setsar=1');
+  const vf = parts.join(',');
   execFileSync(
     ffmpeg,
     ['-y', '-loglevel', 'error', '-ss', from.toFixed(4), '-t', srcLen.toFixed(4), '-i', video,
