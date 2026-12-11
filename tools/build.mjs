@@ -702,7 +702,8 @@ async function main() {
   writeJsonData();
   writePages();
   writeQr();
-  writePreview();
+  // страница-образец нужна только на время согласования правок
+  if (process.env.PREVIEW === '1') writePreview();
 
   printSummary(targetResults);
 }
