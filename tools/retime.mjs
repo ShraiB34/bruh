@@ -197,7 +197,19 @@ plan.forEach((p) => {
   p.at = t;
   t += p.dur;
 });
-const regionOldLen = TO - START;
+// Граница участка = конец последней ОЗВУЧЕННОЙ карточки. Карточки без реплики
+// (переход «Значение вклада» и далее) в переделанный участок не входят — они
+// идут целиком в хвосте. Иначе такой кусок показывался бы дважды: обрезанным
+// в конце участка и ещё раз в начале хвоста. Это и был повтор на 1:05-1:10.
+const lastNarrated = plan.filter((p) => p.phrase).reduce((m, p) => Math.max(m, p.ci), -1);
+const tailFrom = plan.filter((p) => p.phrase).reduce((m, p) => Math.max(m, p.to), TO);
+if (lastNarrated < 0) {
+  console.error('  ⚠ ни одна карточка не озвучена — проверьте phrases');
+  process.exit(1);
+}
+plan.length = lastNarrated + 1; // всё, что после, отдаём хвосту
+const TO_TAIL = tailFrom;
+const regionOldLen = TO_TAIL - START;
 const regionNewLen = t - START;
 const delta = regionNewLen - regionOldLen;
 const srcDur = probe(video);
@@ -280,7 +292,7 @@ const addPiece = (from, to, dur, label) => {
 
 if (START > 0.05) addPiece(0, START, START, 'head');
 plan.forEach((p) => addPiece(p.from, p.to, p.dur, `card${String(p.ci).padStart(2, '0')}`));
-addPiece(TO, srcDur, srcDur - TO, 'tail');
+addPiece(TO_TAIL, srcDur, srcDur - TO_TAIL, 'tail');
 
 const outVideo = path.join(tmp, 'video.mp4');
 const listFile = path.join(tmp, 'parts.txt');
@@ -354,7 +366,7 @@ f.push(`${mid.join('')}concat=n=${mid.length}:v=0:a=1,` +
   `atrim=0:${(midLen - START).toFixed(3)}[amid]`);
 
 // хвост: исходный звук после ATO — своя копия входа, чтобы atrim не конфликтовал
-f.push(`[1:a]atrim=${ATO.toFixed(3)},asetpts=N/${SR}/TB,` +
+f.push(`[1:a]atrim=${(ATO + (TO_TAIL - TO)).toFixed(3)},asetpts=N/${SR}/TB,` +
   `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono[atail]`);
 f.push(`[ahead][amid][atail]concat=n=3:v=0:a=1,atrim=0:${totalOut.toFixed(3)}[aout]`);
 
