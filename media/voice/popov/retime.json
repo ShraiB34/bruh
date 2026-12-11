@@ -1,7 +1,7 @@
 {
   "source": "media/video/popov.mp4",
   "tempo": 1,
-  "air": 0.25,
+  "air": 0.12,
   "region": {
     "from": 0,
     "to": 68.1167
@@ -233,5 +233,8 @@
       ]
     }
   ],
-  "headSilent": true
+  "headSilent": true,
+  "tempoFit": 1.0,
+  "speedMin": 0.8,
+  "speedMax": 1.8
 }
