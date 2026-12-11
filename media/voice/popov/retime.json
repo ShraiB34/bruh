@@ -249,5 +249,11 @@
   "speedMin": 0.8,
   "speedMax": 1.8,
   "tailMute": true,
-  "tailMuteDur": 2.2
+  "tailMuteDur": 2.13,
+  "titleAfter": {
+    "seg": "t01.mp3",
+    "at": 69.37,
+    "dur": 2.13,
+    "gain": 13
+  }
 }

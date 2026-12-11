@@ -366,28 +366,68 @@ f.push(`${mid.join('')}concat=n=${mid.length}:v=0:a=1,` +
   `atrim=0:${(midLen - START).toFixed(3)}[amid]`);
 
 // хвост: исходный звук после ATO — своя копия входа, чтобы atrim не конфликтовал
-const TAIL_MUTE = rc.tailMute === true ? (rc.tailMuteDur ?? 0) : -1;
+const TAIL_MUTE = rc.tailMute === true ? (rc.tailMuteDur ?? 0) : 0;
 if (TAIL_MUTE > 0) {
-  // в исходнике сразу после разреза ещё звучит хвост фразы, которую мы уже
-  // сказали заново — это и был «повтор озвучки». Гасим этот остаток.
-  f.push(`[1:a]atrim=${(ATO + (TO_TAIL - TO)).toFixed(3)}:${(ATO + (TO_TAIL - TO) + TAIL_MUTE).toFixed(3)},` +
-    `asetpts=N/${SR}/TB,aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono,` +
-    `afade=t=in:st=0:d=${TAIL_MUTE.toFixed(2)}[atailhead]`);
+  // В исходнике сразу после разреза ещё звучит хвост фразы, которую мы уже
+  // сказали заново — это и есть «повтор озвучки». Плавное гашение не годится:
+  // даже за секунду громкость падает всего на пару дБ, и остаток слышно.
+  // Поэтому этот кусок заменяем ТИШИНОЙ, а дальше идёт настоящий новый текст.
+  f.push(`anullsrc=r=${SR}:cl=mono,atrim=0:${TAIL_MUTE.toFixed(3)},` +
+    `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono[atailhead]`);
   f.push(`[1:a]atrim=${(ATO + (TO_TAIL - TO) + TAIL_MUTE).toFixed(3)},asetpts=N/${SR}/TB,` +
     `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono[atailrest]`);
   f.push(`[atailhead][atailrest]concat=n=2:v=0:a=1[atail]`);
 } else {
   f.push(`[1:a]atrim=${(ATO + (TO_TAIL - TO)).toFixed(3)},asetpts=N/${SR}/TB,` +
-  `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono[atail]`);
+    `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono[atail]`);
 }
-f.push(`[ahead][amid][atail]concat=n=3:v=0:a=1,atrim=0:${totalOut.toFixed(3)}[aout]`);
+// собираем «базу»: начало + переделанный участок + хвост
+// (у этого ffmpeg 2018 года только ОДИН фильтр concat в графе — поэтому всё
+// многоэтапное собирается отдельными прогонами ниже, а не одной строкой)
+f.push(`[ahead][amid][atail]concat=n=3:v=0:a=1,atrim=0:${totalOut.toFixed(3)}[abase]`);
+
+// У этого ffmpeg (2018) в одной графе допустим только один concat, поэтому
+// дальше собираем отдельными прогонами: база -> куски -> склейка.
+const baseWav = path.join(tmp, 'base.wav');
+execFileSync(
+  ffmpeg,
+  ['-y', '-loglevel', 'error', '-i', outVideo, ...inputs,
+    ...phrases.flatMap((ph) => ['-i', ph.file]),
+    '-filter_complex', f.join(';'),
+    '-map', '[abase]', '-c:a', 'pcm_s16le', baseWav],
+  { stdio: 'pipe' },
+);
+
+// Титул после разреза («Значение вклада для современности») в исходнике озвучен
+// старой фразой, которую мы заменяем. Ставим на его место новую реплику ровно
+// по длине паузы — тогда и повтора нет, и тишины нет.
+let audioIn = baseWav;
+if (rc.titleAfter) {
+  const ta = rc.titleAfter.at;
+  const td = rc.titleAfter.dur;
+  const A = path.join(tmp, 'a.wav');
+  const B = path.join(tmp, 'b.wav');
+  const C = path.join(tmp, 'c.wav');
+  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-i', baseWav,
+    '-t', ta.toFixed(3), '-c:a', 'pcm_s16le', A], { stdio: 'pipe' });
+  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-i', path.join(dir, rc.titleAfter.seg),
+    '-af', `volume=${rc.titleAfter.gain ?? 0}dB,apad=pad_len=${Math.ceil(td * SR)},` +
+      `atrim=0:${td.toFixed(3)},afade=t=out:st=${Math.max(0, td - 0.08).toFixed(2)}:d=0.08`,
+    '-ar', String(SR), '-ac', '1', '-c:a', 'pcm_s16le', B], { stdio: 'pipe' });
+  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-ss', (ta + td).toFixed(3),
+    '-i', baseWav, '-c:a', 'pcm_s16le', C], { stdio: 'pipe' });
+  const lst = path.join(tmp, 'title_parts.txt');
+  fs.writeFileSync(lst, [A, B, C].map((x) => `file '${x}'`).join('\n') + '\n');
+  audioIn = path.join(tmp, 'afinal.wav');
+  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0',
+    '-i', lst, '-c:a', 'pcm_s16le', audioIn], { stdio: 'pipe' });
+}
 
 const out = path.join(ROOT, 'media/video', `${id}-retimed.mp4`);
 execFileSync(
   ffmpeg,
-  ['-y', '-loglevel', 'error', '-i', outVideo, ...inputs, ...phrases.flatMap((ph) => ['-i', ph.file]),
-    '-filter_complex', f.join(';'),
-    '-map', '0:v', '-map', '[aout]',
+  ['-y', '-loglevel', 'error', '-i', outVideo, '-i', audioIn,
+    '-map', '0:v', '-map', '1:a',
     '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k', '-ar', String(SR), '-ac', '1',
     '-t', totalOut.toFixed(3), '-movflags', '+faststart', out],
   { stdio: 'pipe' },
