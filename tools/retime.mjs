@@ -366,8 +366,20 @@ f.push(`${mid.join('')}concat=n=${mid.length}:v=0:a=1,` +
   `atrim=0:${(midLen - START).toFixed(3)}[amid]`);
 
 // хвост: исходный звук после ATO — своя копия входа, чтобы atrim не конфликтовал
-f.push(`[1:a]atrim=${(ATO + (TO_TAIL - TO)).toFixed(3)},asetpts=N/${SR}/TB,` +
+const TAIL_MUTE = rc.tailMute === true ? (rc.tailMuteDur ?? 0) : -1;
+if (TAIL_MUTE > 0) {
+  // в исходнике сразу после разреза ещё звучит хвост фразы, которую мы уже
+  // сказали заново — это и был «повтор озвучки». Гасим этот остаток.
+  f.push(`[1:a]atrim=${(ATO + (TO_TAIL - TO)).toFixed(3)}:${(ATO + (TO_TAIL - TO) + TAIL_MUTE).toFixed(3)},` +
+    `asetpts=N/${SR}/TB,aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono,` +
+    `afade=t=in:st=0:d=${TAIL_MUTE.toFixed(2)}[atailhead]`);
+  f.push(`[1:a]atrim=${(ATO + (TO_TAIL - TO) + TAIL_MUTE).toFixed(3)},asetpts=N/${SR}/TB,` +
+    `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono[atailrest]`);
+  f.push(`[atailhead][atailrest]concat=n=2:v=0:a=1[atail]`);
+} else {
+  f.push(`[1:a]atrim=${(ATO + (TO_TAIL - TO)).toFixed(3)},asetpts=N/${SR}/TB,` +
   `aformat=sample_fmts=fltp:sample_rates=${SR}:channel_layouts=mono[atail]`);
+}
 f.push(`[ahead][amid][atail]concat=n=3:v=0:a=1,atrim=0:${totalOut.toFixed(3)}[aout]`);
 
 const out = path.join(ROOT, 'media/video', `${id}-retimed.mp4`);
