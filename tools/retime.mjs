@@ -143,6 +143,12 @@ for (let ci = 0; ci < cards.length - 1; ci++) {
     srcLen,
     words: cards[ci].words || 0,
     still: cards[ci].still ?? (rc.stillFrom !== undefined ? ci < rc.stillFrom : false),
+    // живая карточка: длинное видео без смены слайда в исходнике. Такие нельзя
+    // замедлять сильнее 1.35 — иначе видно, что видео «поплыло»
+    live: (cards[ci + 1].at - cards[ci].at) > (rc.liveMin ?? 5.5),
+    cfgSlow: cards[ci].liveSlow,
+    hold: cards[ci].hold === true,
+    typedTo: cards[ci].typedAt ?? cards[ci + 1].at,
     k: 1,
     dur: srcLen,
     phrase: null,
@@ -164,6 +170,13 @@ phrases.forEach((ph) => {
 // Требование «подстраивать экран под речь» выполняется целиком: ниже время
 // карточек считается от длительности реплик, а не наоборот.
 const TEMPO_FIT = rc.tempoFit ?? 1;
+// «писать с»: сколько секунд карточки проходит, прежде чем подпись допечатана.
+// На это время сдвигается речь, и на столько же растягивается сама карточка.
+phrases.forEach((ph) => {
+  const first = cards[ph.group[0]];
+  const typed = rc.typedShift ? ph.group.map((ci) => cards[ci]?.typedAt).find((v) => typeof v === 'number') : undefined;
+  ph.delay = typeof typed === 'number' ? Math.max(0, typed - first.at) : 0;
+});
 phrases.forEach((ph) => {
   ph.tempo = TEMPO_FIT;
   ph.fit = ph.speech * TEMPO_FIT;
@@ -184,13 +197,14 @@ const LIVE_PENALTY = rc.livePenalty ?? 2.2;
 phrases.forEach((ph) => {
   const group = plan.filter((p) => p.ci >= ph.group[0] && p.ci <= ph.group[ph.group.length - 1]);
   const sumSrc = group.reduce((a, p) => a + p.srcLen, 0) || group.length;
-  const budget = ph.fit + AIR;
+  const budget = ph.fit + AIR + (ph.delay ?? 0);
   // «вес» карточки: без движения она дешевле, поэтому ей достанется больше
   // времени, а живой карточке — меньше (её темп берегём)
   group.forEach((p) => {
     p.w = (p.srcLen || 0.3) * (p.still ? 1 : LIVE_PENALTY);
     p.lo = p.srcLen / SPEED_FAST;
-    p.hi = p.srcLen * (p.still ? 99 : SPEED_SLOW);
+    const slowCap = cards[p.ci].liveSlow ?? (p.live ? (rc.liveSlow ?? 1.35) : (p.still ? 99 : SPEED_SLOW));
+    p.hi = p.srcLen * slowCap;
   });
   const sumW = group.reduce((a, p) => a + p.w, 0) || group.length;
   group.forEach((p) => (p.dur = budget * (p.w / sumW)));
@@ -241,7 +255,19 @@ const regionNewLen = t - START;
 const delta = regionNewLen - regionOldLen;
 const srcDur = probe(video);
 const totalOut = srcDur + delta;
-const phraseAt = phrases.map((ph) => plan.find((p) => p.ci === ph.group[0]).at);
+// Речь начинается вместе со своей карточкой. Но если в исходнике подпись
+// ДОПЕЧАТЫВАЕТСЯ (анимация появления текста), произносить фразу раньше, чем
+// текст дописан, бессмысленно: на экране ещё «АЛЕКСАНДР ГРЭМ БЕЛЛ, РОДИВШИЙСЯ»,
+// а диктор уже говорит про отца. Поэтому можно задать «писать с» — точку, когда
+// подпись уже целиком на экране, и речь цепляется за неё.
+const phraseAt = phrases.map((ph) => {
+  const p = plan.find((x) => x.ci === ph.group[0]);
+  // Сдвиг речи к моменту «текст дописан» нужен только для живого фрагмента.
+  // Для кадра-стопа (hold) текст на экране уже готов, сдвигать нечего.
+  if (!rc.typedShift) return p.at;
+  const typed = ph.group.map((ci) => cards[ci]?.typedAt).find((v) => typeof v === 'number');
+  return typeof typed === 'number' ? p.at + Math.max(0, typed - cards[p.ci].at) : p.at;
+});
 
 let bad = 0;
 phrases.forEach((ph, i) => {
@@ -300,20 +326,39 @@ const tmp = fs.mkdtempSync('/tmp/retime-');
 // Каждый кусок — отдельный запуск: в одном filter_complex этот ffmpeg (2018)
 // путает таймстемпы после setpts, и вторая половина ролика застывает.
 const pieceFiles = [];
-const addPiece = (from, to, dur, label) => {
+const addPiece = (from, to, dur, label, piece = {}) => {
   const out = path.join(tmp, `${label}.mp4`);
   const srcLen = Math.max(0.02, to - from);
+  // Кадр-стоп: в исходнике подпись печатается своим темпом, и живой фрагмент
+  // никогда не совпадёт с речью. Если карточка статична по своей сути (текст
+  // целиком), берём ОДИН кадр с уже дописанной подписью и держим его ровно
+  // столько, сколько звучит реплика — тогда текст и речь совпадают всегда.
+  if (piece.hold) {
+    const shot = Math.min(to - 0.35, (piece.typedTo ?? to) - 0.10);
+    const shotPng = path.join(tmp, `${label}-shot.png`);
+    execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-ss', shot.toFixed(3), '-i', video,
+      '-frames:v', '1', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1', shotPng], { stdio: 'pipe' });
+    // растягиваем единственный кадр на всю длительность
+    const holdOut = path.join(tmp, `${label}-hold.mp4`);
+    execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-loop', '1', '-i', shotPng, '-t', dur.toFixed(3),
+      '-vf', `fps=${FPS},setsar=1`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+      '-pix_fmt', 'yuv420p', holdOut], { stdio: 'pipe' });
+    pieceFiles.push(holdOut);
+    return;
+  }
   // k — во сколько раз дольше живёт карточка. Замедляем не сильнее MAX_SLOW:
   // сильное замедление живого кадра читается как «видео зависло». Остаток
   // добираем удержанием последнего кадра (tpad) — это отдельный приём.
   const k = dur / srcLen;
-  const MAX_SLOW = rc.maxSlow ?? 1.30;
+  // статичным кадрам (текст, фото, схема) можно добирать время удержанием
+  // последнего кадра; живым — нет, поэтому им разрешено более сильное замедление
+  const MAX_SLOW = piece.cfgSlow ?? (piece.still ? 1.10 : (rc.maxSlow ?? 1.35));
   const slow = Math.min(k, MAX_SLOW);
   const extra = Math.max(0, dur - srcLen * slow);
   const parts = [];
   if (Math.abs(slow - 1) < 0.002) parts.push(`fps=${FPS}`);
   else parts.push(`setpts=(PTS-STARTPTS)*${slow.toFixed(6)}`, `fps=${FPS}`);
-  if (extra > 0.02) parts.push(`tpad=stop_mode=clone:stop_duration=${(extra + 0.4).toFixed(3)}`);
+  if (extra > 0.02 && piece.still) parts.push(`tpad=stop_mode=clone:stop_duration=${(extra + 0.4).toFixed(3)}`);
   parts.push('setsar=1');
   const vf = parts.join(',');
   execFileSync(
@@ -327,7 +372,7 @@ const addPiece = (from, to, dur, label) => {
 };
 
 if (START > 0.05) addPiece(0, START, START, 'head');
-plan.forEach((p) => addPiece(p.from, p.to, p.dur, `card${String(p.ci).padStart(2, '0')}`));
+plan.forEach((p) => addPiece(p.from, p.to, p.dur, `card${String(p.ci).padStart(2, '0')}`, p));
 addPiece(TO_TAIL, srcDur, srcDur - TO_TAIL, 'tail');
 
 const outVideo = path.join(tmp, 'video.mp4');
