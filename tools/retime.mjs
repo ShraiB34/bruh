@@ -159,65 +159,31 @@ phrases.forEach((ph) => {
   ph.sumSrc = group.reduce((a, p) => a + p.srcLen, 0);
 });
 
-// ЕДИНЫЙ темп речи на весь участок: разная скорость реплик «режет уши».
-// Темп нужен только там, где речь физически не влезает в исходное время.
-const totalSpeech = phrases.reduce((a, ph) => a + ph.speech + AIR, 0);
-const totalSrc = phrases.reduce((a, ph) => a + ph.sumSrc, 0);
-// Общий темп подбираем так, чтобы речь уложилась в кадры БЕЗ заморозок:
-// заморозка последнего кадра читается как «кадр повторился», а равномерное
-// ускорение речи — нет. Предел 1.35: дальше диктор начинает тараторить.
-// требования по каждой фразе отдельно: где-то карточки короче своей речи
-const perPhrase = phrases.map((ph) => (ph.speech + AIR) / ph.sumSrc);
-const need = Math.max(totalSpeech / totalSrc, ...perPhrase);
-// Предел 1.15: дальше речь звучит как тараторка. Остаток добираем короткой
-// заморозкой (до FREEZE_MAX на карточку) — она на статичной подписи не видна.
-const TEMPO_FIT = Math.min(1.15, Math.max(0.95, need));
+// Речь звучит в СВОЁМ темпе — скорость диктора не меняем вообще.
+// Требование «подстраивать экран под речь» выполняется целиком: ниже время
+// карточек считается от длительности реплик, а не наоборот.
+const TEMPO_FIT = rc.tempoFit ?? 1;
 phrases.forEach((ph) => {
   ph.tempo = TEMPO_FIT;
-  ph.fit = ph.speech / TEMPO_FIT;
+  ph.fit = ph.speech * TEMPO_FIT;
 });
 
-// Внутри группы делим отведённое время РАВНОМЕРНО: каждой карточке —
-// базовое время (исходное, но не меньше нужного на чтение), а остаток
-// (или недостачу) распределяем «водой» по всем сразу. Так ни одна карточка
-// не выделяется ни длинной заморозкой, ни рывком.
+// Время карточек. Единственный источник времени — РЕЧЬ. Никаких «дыр»
+// (пауза после реплики ровно air, не больше), никаких стоячих кадров и
+// никакого отставания речи: время каждой карточки = доля её реплики,
+// пропорционально исходной длине карточки.
+//   • речь короче исходного монтажа → картинка идёт быстрее (монтаж плотнее);
+//   • речь длиннее → картинка идёт медленнее, но плавно, через setpts.
+// Ни заморозок, ни провалов: и то и другое видно и на слух, и на глаз.
 phrases.forEach((ph) => {
   const group = plan.filter((p) => p.ci >= ph.group[0] && p.ci <= ph.group[ph.group.length - 1]);
-  const need = ph.fit + AIR;
-  // база: исходное время, но не меньше, чем нужно на чтение подписи
-  group.forEach((p) => {
-    p.base = Math.max(p.srcLen, (p.words || 0) / WPS);
-  });
-  let sum = group.reduce((a, p) => a + p.base, 0);
-  if (need > sum + 0.01) {
-    // не хватает времени — добавляем всем поровну, но каждой не больше
-    // FREEZE_MAX сверх исходной (иначе кадр «стоит» и это видно)
-    let rest = need - sum;
-    for (let guard = 0; guard < 8 && rest > 0.01; guard++) {
-      const open = group.filter((p) => p.base < p.srcLen + FREEZE_MAX);
-      if (!open.length) break;
-      const add = Math.min(rest / open.length, Math.min(...open.map((p) => p.srcLen + FREEZE_MAX - p.base)));
-      open.forEach((p) => (p.base += add));
-      rest -= add * open.length;
-      sum = group.reduce((a, p) => a + p.base, 0);
-    }
-  } else if (need < sum - 0.01) {
-    // времени больше, чем нужно — поджимаем, но не короче исходного кадра
-    let rest = sum - need;
-    for (let guard = 0; guard < 8 && rest > 0.01; guard++) {
-      const open = group.filter((p) => p.base > p.srcLen);
-      if (!open.length) break;
-      const cut = Math.min(rest / open.length, Math.min(...open.map((p) => p.base - p.srcLen)));
-      open.forEach((p) => (p.base -= cut));
-      rest -= cut * open.length;
-      sum = group.reduce((a, p) => a + p.base, 0);
-    }
-  }
-  group.forEach((p) => {
-    p.dur = p.base;
-    p.k = p.dur / p.srcLen;
-  });
-  ph.k = group.reduce((a, p) => a + p.dur, 0) / ph.sumSrc;
+  const sumSrc = group.reduce((a, p) => a + p.srcLen, 0) || group.length;
+  const budget = ph.fit + AIR;
+  group.forEach((p) => (p.dur = budget * (p.srcLen / sumSrc)));
+  const got = group.reduce((a, p) => a + p.dur, 0);
+  ph.k = got / (ph.sumSrc || 1);
+  ph.window = got;
+  ph.pause = 0;
 });
 
 // таймлайн начинается с РЕАЛЬНОГО начала первой карточки, а не с region.from:
