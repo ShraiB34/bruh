@@ -1,0 +1,11 @@
+{
+  "_комментарий": "Исходные записи с двумя фразами разрезаны в паузах, время — секунды от начала декодированного MP3. Скорость речи не менялась.",
+  "splits": [
+    { "source": "pair01.mp3", "at": 1.78, "before": "p01a.mp3", "after": "p01b.mp3" },
+    { "source": "pair02.mp3", "at": 5.77, "before": "p02a.mp3", "after": "p02b.mp3" },
+    { "source": "pair03.mp3", "at": 1.23, "before": "p03a.mp3", "after": "p03b.mp3" },
+    { "source": "pair04.mp3", "at": 9.18, "before": "p04a.mp3", "after": "p04b.mp3" },
+    { "source": "pair05.mp3", "at": 7.8, "before": "p05a.mp3", "after": "p05b.mp3" },
+    { "source": "pair06.mp3", "at": 4.3, "before": "p06a.mp3", "after": "p06b.mp3" }
+  ]
+}
