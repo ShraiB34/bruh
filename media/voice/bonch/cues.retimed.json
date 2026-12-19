@@ -1,0 +1,66 @@
+{
+  "tempoLock": 1,
+  "_комментарий": "Пересобрано tools/retime.mjs: фразы соответствуют исходным подписям, экран подстроен под речь.",
+  "cues": [
+    {
+      "at": 4.45,
+      "seg": "title-name.mp3"
+    },
+    {
+      "at": 6.85,
+      "seg": "birth.mp3"
+    },
+    {
+      "at": 10.73,
+      "seg": "new02.mp3"
+    },
+    {
+      "at": 14.99,
+      "seg": "new03.mp3"
+    },
+    {
+      "at": 19.01,
+      "seg": "new04.mp3"
+    },
+    {
+      "at": 23.34,
+      "seg": "new05.mp3"
+    },
+    {
+      "at": 28.32,
+      "seg": "science-title.mp3"
+    },
+    {
+      "at": 30.37,
+      "seg": "waves.mp3"
+    },
+    {
+      "at": 33.65,
+      "seg": "waves-proof.mp3"
+    },
+    {
+      "at": 39.15,
+      "seg": "transmitters.mp3"
+    },
+    {
+      "at": 41.89,
+      "seg": "connections.mp3"
+    },
+    {
+      "at": 46.5,
+      "seg": "new08.mp3"
+    },
+    {
+      "at": 49.48,
+      "seg": "equipment.mp3"
+    },
+    {
+      "at": 54.15,
+      "seg": "arctic-stations.mp3"
+    },
+    {
+      "at": 60.1,
+      "seg": "new10.mp3"
+    }
+  ]
+}
