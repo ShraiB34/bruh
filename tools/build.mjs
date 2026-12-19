@@ -579,7 +579,10 @@ function writePreview() {
     const src = path.join(ROOT, 'media/video', `${it.id}-retimed.mp4`);
     if (!exists(src)) continue;
     copyFile(src, path.join(dir, `${it.id}.mp4`));
-    items2.push({ id: it.id, title: it.title, size: fs.statSync(src).size });
+    // На исходном ролике указано имя Михаил; основную карточку не меняем до
+    // согласования образца. В предпросмотре показываем имя с титра ролика.
+    const previewTitle = it.id === 'bonch' ? 'Михаил Александрович Бонч-Бруевич' : it.title;
+    items2.push({ id: it.id, title: previewTitle, size: fs.statSync(src).size });
   }
   if (!items2.length) return;
   const blocks = items2
