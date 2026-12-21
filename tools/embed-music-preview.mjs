@@ -1,17 +1,24 @@
 #!/usr/bin/env node
 // Образец: музыка внутри копии ролика, основное видео не перезаписывается.
-// node tools/embed-music-preview.mjs bonch
+// node tools/embed-music-preview.mjs bonch media/video/bonch-retimed.mp4
+// Указывайте только исходник без музыки, чтобы не наложить фон дважды.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { ROOT } from './lib.mjs';
 
 const id = process.argv[2];
-if (!id || !/^[a-z0-9-]+$/.test(id)) throw new Error('Укажите id карточки, например bonch');
+const sourceArg = process.argv[3];
+if (!id || !/^[a-z0-9-]+$/.test(id) || !sourceArg) {
+  throw new Error('Укажите id и исходное видео БЕЗ музыки, например bonch media/video/bonch-retimed.mp4');
+}
 const ffmpeg = process.env.FFMPEG || path.join(ROOT, 'node_modules/@ffmpeg-installer/linux-x64/ffmpeg');
-const video = path.join(ROOT, 'media/video', `${id}.mp4`);
+const video = path.resolve(ROOT, sourceArg);
 const music = path.join(ROOT, 'media/music/telegraph-am.mp3');
 const out = path.join(ROOT, 'media/video', `${id}-music-preview.mp4`);
+if (video === path.join(ROOT, 'media/video', `${id}.mp4`) || video === out) {
+  throw new Error('Основной ролик и образец уже содержат музыку. Укажите исходник без неё.');
+}
 
 function probe(file) {
   if (!fs.existsSync(file)) throw new Error(`Нет файла: ${file}`);
@@ -33,7 +40,9 @@ const fadeOut = Math.max(0, source.seconds - fade);
 const filters = [
   '[0:a]aresample=44100,volume=0.92[voice]',
   `[1:a]aresample=44100,volume=0.0644,afade=t=in:st=0:d=${fade.toFixed(3)},afade=t=out:st=${fadeOut.toFixed(3)}:d=${fade.toFixed(3)}[music]`,
-  '[voice][music]amix=inputs=2:duration=first:dropout_transition=0,volume=2[mix]',
+  // У некоторых MP4 звук длиннее видеоряда. Не обрезаем его по последнему
+  // видеокадру: микшируем и ограничиваем точной длительностью исходного файла.
+  `[voice][music]amix=inputs=2:duration=longest:dropout_transition=0,volume=2,atrim=duration=${source.seconds.toFixed(3)}[mix]`,
 ].join(';');
 execFileSync(ffmpeg, [
   '-y', '-hide_banner', '-loglevel', 'warning', '-i', video, '-i', music,
