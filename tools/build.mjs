@@ -638,6 +638,23 @@ ${blocks}
   );
 }
 
+// Отдельный образец со встроенной музыкой: без фонового плеера сайта,
+// чтобы пользователь услышал именно звук, записанный в MP4.
+function writeMusicPreview() {
+  const sample = path.join(ROOT, 'media/video/bonch-music-preview.mp4');
+  if (!exists(sample)) return;
+  const dir = path.join(publicDir, 'preview/music');
+  ensureDir(dir);
+  copyFile(sample, path.join(dir, 'bonch.mp4'));
+  const html = `${head({ depth: 2, title: 'Образец — музыка в видео' })}
+<body>${topbar(2)}<main class="wrap section"><h1>Музыка внутри видео</h1>
+<p>Образец: Михаил Александрович Бонч-Бруевич. Музыка записана в сам ролик и отдельно на этой странице не воспроизводится.</p>
+<video src="bonch.mp4?v=${hashFile(sample)}" controls playsinline preload="metadata" style="width:100%;max-width:420px"></video>
+<p>Это образец для согласования — основные карточки пока не менялись.</p>
+<p><a href="../../">← На главную</a></p></main>${footer(2)}</body></html>`;
+  fs.writeFileSync(path.join(dir, 'index.html'), html);
+}
+
 function writeQr() {
   for (const it of items) {
     fs.writeFileSync(path.join(publicDir, 'qr', `${it.id}.svg`), qrSvg(itemUrl(baseUrl, it.id), { size: 1024 }));
@@ -717,7 +734,10 @@ async function main() {
   writePages();
   writeQr();
   // страница-образец нужна только на время согласования правок
-  if (process.env.PREVIEW === '1') writePreview();
+  if (process.env.PREVIEW === '1') {
+    writePreview();
+    writeMusicPreview();
+  }
 
   printSummary(targetResults);
 }
