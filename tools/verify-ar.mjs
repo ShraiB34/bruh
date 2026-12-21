@@ -184,7 +184,7 @@ function makeEl() {
 }
 
 /** Поднимает «страницу» и возвращает узлы + запускает код вьюера. */
-function mountPage({ cameraDenied, stabilizationPreview = false, blockSound = false }) {
+function mountPage({ cameraDenied, stabilizationPreview = false, blockSound = false, musicEnabled = true }) {
   const nodes = {
     '#ar-config': Object.assign(makeEl(), {
       textContent: JSON.stringify({
@@ -199,7 +199,7 @@ function mountPage({ cameraDenied, stabilizationPreview = false, blockSound = fa
         stabilizationPreview,
         audio: stabilizationPreview,
         muted: !stabilizationPreview,
-        music: '../../media/music/telegraph-am.mp3',
+        music: musicEnabled ? '../../media/music/telegraph-am.mp3' : '',
         musicVolume: 0.07,
         musicFade: 0.01,
       }),
@@ -524,6 +524,19 @@ ok('все импорты (three.js, mind-ar, вьюер) разрешаются
   await new Promise((r) => setTimeout(r, 0));
   if (video.paused || video.currentTime !== 15 || video.muted) fail('после возврата видео не продолжилось со звуком');
   else ok('после возврата видео продолжается с нужного места и со звуком');
+}
+
+/* Для роликов со встроенной музыкой отдельный фоновый плеер не создаётся. */
+{
+  mountPage({ cameraDenied: false, stabilizationPreview: true, musicEnabled: false });
+  await new Promise((r) => setTimeout(r, 100));
+  const anchor = globalThis.window.__ar.anchors[0];
+  const video = globalThis.__AR_TEST_VIDEO;
+  anchor.onTargetFound();
+  anchor.onTargetUpdate();
+  await new Promise((r) => setTimeout(r, 0));
+  if (globalThis.__AR_AUDIOS.length || video.paused || video.muted) fail('ролик не играет со звуком или отдельно запущена музыка');
+  else ok('встроенный звук играет без отдельного фонового плеера');
 }
 
 console.log(`\n${failed ? '✖' : '✅'} Дымовой тест ${failed ? 'провален' : 'пройден'}\n`);

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { unzipSync } from 'fflate';
 import { ROOT, readConfig, itemUrl } from './lib.mjs';
 import { qrSvg } from './qr.mjs';
 
@@ -31,13 +32,16 @@ for (const item of items) {
   assert.equal(config.presentation, 'flat', `${item.id}: видео не плоское`);
   assert.equal(config.audio, item.audio, `${item.id}: настройка звука изменилась`);
   assert.equal(config.muted, !item.audio, `${item.id}: неверный звук при старте`);
-  assert.equal(config.video, `../../${item.video}`);
+  const videoPath = path.join(output, item.video);
+  assert.ok(fs.existsSync(videoPath), `${item.id}: нет видео`);
+  const videoVersion = crypto.createHash('sha1').update(fs.readFileSync(videoPath)).digest('hex').slice(0, 10);
+  assert.equal(config.video, `../../${item.video}?v=${videoVersion}`, `${item.id}: неверная версия видео`);
+  assert.equal(config.music, '', `${item.id}: отдельная фоновая музыка включена и дублирует видео`);
   const targetFile = path.join(output, 'content/targets', `${item.id}.mind`);
   assert.ok(fs.existsSync(targetFile), `${item.id}: нет файла метки`);
   const targetVersion = crypto.createHash('sha1').update(fs.readFileSync(targetFile)).digest('hex').slice(0, 10);
   assert.equal(config.target, `../../content/targets/${item.id}.mind?v=${targetVersion}`, `${item.id}: неверная версия метки`);
   assert.equal(config.hasTarget, true, `${item.id}: нет метки`);
-  assert.ok(fs.existsSync(path.join(output, item.video)), `${item.id}: нет видео`);
   const photoVersion = crypto.createHash('sha1').update(fs.readFileSync(path.join(output, item.photo))).digest('hex').slice(0, 10);
   assert.ok(html.includes(`src="../../${item.photo}?v=${photoVersion}"`), `${item.id}: неверная версия фото в подсказке`);
   assert.doesNotMatch(html, /<div id="ar-loading"/, `${item.id}: вернулась плашка ожидания`);
@@ -46,4 +50,14 @@ for (const item of items) {
   if (fs.existsSync(previewPath)) assert.deepEqual(configFor(fs.readFileSync(previewPath, 'utf8')), config, `${item.id}: основная версия отличается от образца`);
   console.log(`  ✔ ${item.id}: AR, QR, метка, видео и настройки совпадают`);
 }
-console.log('✅ Проверка опубликованных AR-страниц пройдена');
+// Архив отдаётся пользователю: проверяем состав и точное совпадение файлов.
+const archive = unzipSync(fs.readFileSync(path.join(output, 'download/videos.zip')));
+assert.equal(Object.keys(archive).length, items.length, 'неверное число файлов в архиве');
+for (const [index, item] of items.entries()) {
+  const name = `${String(index + 1).padStart(2, '0')}-${item.id}.mp4`;
+  assert.ok(archive[name], `нет ${name} в архиве`);
+  const digest = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+  assert.equal(digest(archive[name]), digest(fs.readFileSync(path.join(output, item.video))), `${name} отличается от сайта`);
+}
+console.log('  ✔ архив содержит все актуальные видео без изменений');
+console.log('✅ Проверка опубликованных AR-страниц и архива пройдена');

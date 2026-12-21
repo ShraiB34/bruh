@@ -6,6 +6,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { once } from 'node:events';
+import { finished } from 'node:stream/promises';
+import { Zip, ZipPassThrough } from 'fflate';
 import { ROOT, readConfig, itemUrl, ensureDir, copyFile, exists, humanSize, escapeHtml } from './lib.mjs';
 import { imageSize, videoSize, hasAudibleTrack } from './media.mjs';
 import { qrSvg } from './qr.mjs';
@@ -166,7 +169,8 @@ function arPage(it, { stabilizationPreview = false } = {}) {
   const cfg = {
     id: it.id,
     title: it.title,
-    video: `${p}${it.video}`,
+    // При замене звуковой дорожки браузер должен получить новый MP4.
+    video: `${p}${it.video}?v=${hashFile(path.join(ROOT, it.video))}`,
     poster: it.poster ? `${p}${it.poster}` : '',
     loop: it.loop,
     muted: it.muted,
@@ -276,7 +280,7 @@ ${topbar(depth)}
   <div class="card-hero">
     ${
       it.video
-        ? `<video src="${p}${it.video}" ${it.poster ? `poster="${p}${it.poster}"` : ''} controls playsinline preload="metadata" ${it.loop ? 'loop' : ''} data-has-voice="${it.hasVoice ? '1' : '0'}"></video>`
+        ? `<video src="${p}${it.video}?v=${hashFile(path.join(ROOT, it.video))}" ${it.poster ? `poster="${p}${it.poster}"` : ''} controls playsinline preload="metadata" ${it.loop ? 'loop' : ''} data-has-voice="${it.hasVoice ? '1' : '0'}"></video>`
         : `<img class="hero-photo" src="${p}${it.photo}" alt="${escapeHtml(it.title)}">`
     }
     <div class="card-hero-body">
@@ -655,6 +659,50 @@ function writeMusicPreview() {
   fs.writeFileSync(path.join(dir, 'index.html'), html);
 }
 
+// Один архив со всеми актуальными MP4: видео уже сжаты, поэтому добавляем
+// их без повторного сжатия и читаем потоками, не сохраняя архив в Git.
+async function writeVideoDownload() {
+  const dir = path.join(publicDir, 'download');
+  ensureDir(dir);
+  const archive = path.join(dir, 'videos.zip');
+  const output = fs.createWriteStream(archive);
+  const done = finished(output);
+  done.catch(() => {}); // ошибка будет передана наружу после закрытия потока
+  const zip = new Zip((err, data, final) => {
+    if (err) { output.destroy(err); return; }
+    output.write(data);
+    if (final) output.end();
+  });
+  try {
+    for (const [index, it] of items.entries()) {
+      const file = path.join(publicDir, it.video || '');
+      if (!it.video || !exists(file)) throw new Error(`Нет видео для архива: ${it.id}`);
+      const entry = new ZipPassThrough(`${String(index + 1).padStart(2, '0')}-${it.id}.mp4`);
+      entry.mtime = new Date('2020-01-01T00:00:00Z');
+      zip.add(entry);
+      for await (const chunk of fs.createReadStream(file)) {
+        entry.push(chunk, false);
+        if (output.writableNeedDrain) await once(output, 'drain');
+      }
+      entry.push(new Uint8Array(0), true);
+    }
+    zip.end();
+    await done;
+  } catch (err) {
+    output.destroy();
+    await done.catch(() => {});
+    throw err;
+  }
+
+  const links = items.map((it) => `<li><a href="../${escapeHtml(it.video)}?v=${hashFile(path.join(ROOT, it.video))}" download>${escapeHtml(it.title)}</a></li>`).join('\n');
+  const html = `${head({ depth: 1, title: 'Скачать видео' })}
+<body>${topbar(1)}<main class="wrap section"><h1>Скачать видео</h1>
+<p>Все видео с музыкой в одном архиве (${humanSize(fs.statSync(archive).size)}).</p>
+<p><a class="btn btn-accent" href="videos.zip?v=${hashFile(archive)}" download>Скачать все видео</a></p>
+<h2>Или скачайте по одному</h2><ul>${links}</ul></main>${footer(1)}</body></html>`;
+  fs.writeFileSync(path.join(dir, 'index.html'), html);
+}
+
 function writeQr() {
   for (const it of items) {
     fs.writeFileSync(path.join(publicDir, 'qr', `${it.id}.svg`), qrSvg(itemUrl(baseUrl, it.id), { size: 1024 }));
@@ -733,6 +781,7 @@ async function main() {
   writeJsonData();
   writePages();
   writeQr();
+  await writeVideoDownload();
   // страница-образец нужна только на время согласования правок
   if (process.env.PREVIEW === '1') {
     writePreview();
