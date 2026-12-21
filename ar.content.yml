@@ -58,11 +58,11 @@ items:
     loop: false
 
   - id: bonch
-    title: "Владимир Дмитриевич Бонч-Бруевич"
+    title: "Михаил Александрович Бонч-Бруевич"
     caption: "Наведите камеру на портрет — появится видео."
     photo: media/photo/bonch.jpg
     video: media/video/bonch.mp4
-    poster: media/poster/bonch.jpg
+    poster: media/poster/bonch-mikhail.jpg
     audio: true
     loop: false
 
