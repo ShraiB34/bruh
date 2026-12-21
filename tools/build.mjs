@@ -558,7 +558,9 @@ function writePages() {
     'assets/favicon.svg': favicon(),
   };
   for (const it of items) {
-    pages[`ar/${it.id}/index.html`] = arPage(it);
+    // Одобренный режим стабилизации и запуска со звуком теперь используется
+    // основными AR-страницами; существующие QR ведут на эти же адреса.
+    pages[`ar/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true });
     if (process.env.PREVIEW === '1') pages[`ar-test/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true });
     pages[`c/${it.id}/index.html`] = cardPage(it);
   }
@@ -566,8 +568,8 @@ function writePages() {
     const links = items.map((it) => `<li><a href="${encodeURIComponent(it.id)}/">${escapeHtml(it.title)}</a></li>`).join('\n');
     pages['ar-test/index.html'] = `${head({ depth: 1, title: 'Проверка стабильности AR' })}
 <body>${topbar(1)}<main class="wrap"><h1>Проверка стабильности AR</h1>
-<p>Выберите плакат, разрешите камеру и наведите на него телефон. Это пробная версия: обычные QR-коды и страницы AR не изменены.</p>
-<ul>${links}</ul><p>Для сравнения можно открыть обычную AR-карточку с главной страницы.</p></main>${footer(1)}</body></html>`;
+<p>Выберите плакат, разрешите камеру и наведите на него телефон. Здесь используются те же настройки AR, что и на основных страницах.</p>
+<ul>${links}</ul><p>Основные AR-карточки также доступны с главной страницы и по QR-кодам.</p></main>${footer(1)}</body></html>`;
   }
   for (const [rel, html] of Object.entries(pages)) {
     const file = path.join(publicDir, rel);
