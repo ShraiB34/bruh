@@ -198,7 +198,7 @@ function arPage(it, { stabilizationPreview = false } = {}) {
   <link rel="modulepreload" href="${p}vendor/mind-ar/dist/mindar-image-three.js">
   <link rel="modulepreload" href="${p}vendor/three/build/three.module.js">`,
   })}
-<body class="ar-page">
+<body class="ar-page${stabilizationPreview ? ' ar-preview' : ''}">
   <div id="ar-container"></div>
 
   <div class="ar-topbar">
@@ -214,7 +214,7 @@ function arPage(it, { stabilizationPreview = false } = {}) {
     </div>
     <div class="ar-hud-actions">
       <button class="btn btn-accent btn-pin" id="ar-pin" type="button" hidden>📌 Закрепить</button>
-      <button class="icon-btn" id="ar-unmute" type="button" aria-label="Включить звук" hidden>🔇</button>
+      ${stabilizationPreview ? '<button class="btn btn-accent" id="ar-unmute" type="button" hidden>▶ Начать видео со звуком</button>' : '<button class="icon-btn" id="ar-unmute" type="button" aria-label="Включить звук" hidden>🔇</button>'}
     </div>
   </div>
 
@@ -238,7 +238,7 @@ function arPage(it, { stabilizationPreview = false } = {}) {
   </div>
 
   <div id="ar-message" class="ar-message" role="alert"></div>
-  <div id="ar-loading" class="ar-message show"><div class="ar-message-card"><h2>Запускаем камеру</h2><p>Разрешите доступ к камере — это требуется для AR.</p></div></div>
+  ${stabilizationPreview ? '' : '<div id="ar-loading" class="ar-message show"><div class="ar-message-card"><h2>Запускаем камеру</h2><p>Разрешите доступ к камере — это требуется для AR.</p></div></div>'}
 
   <script>
 window.AR_AUTO_REDIRECT = ${mode === 'ar' ? 'false' : 'true'};
