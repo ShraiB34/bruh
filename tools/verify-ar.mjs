@@ -12,6 +12,7 @@
 import path from 'node:path';
 import { ROOT } from './lib.mjs';
 import * as esbuild from 'esbuild';
+import * as THREE from '../vendor/three/build/three.module.js';
 
 const entry = path.join(ROOT, 'assets/ar-viewer.js');
 
@@ -69,12 +70,13 @@ const fakeMindar = {
             this.stopped = 0;
             this.started = 0;
             this.anchors = [];
-            this.renderer = { render: noop, setAnimationLoop: noop, domElement: { style: {} } };
-            this.scene = { add: noop };
+            this.renderer = { render: noop, setAnimationLoop(fn) { this.loop = fn; }, domElement: { style: {} } };
+            this.scene = new globalThis.__AR_TEST_THREE.Group();
             this.camera = {};
           }
           addAnchor() {
-            const anchor = { group: { add: noop, visible: true, matrix: { decompose: noop, compose: noop } }, onTargetFound: null, onTargetLost: null, visible: true };
+            const anchor = { group: new globalThis.__AR_TEST_THREE.Group(), onTargetFound: null, onTargetLost: null, onTargetUpdate: null, visible: true };
+            this.scene.add(anchor.group);
             this.anchors.push(anchor);
             return anchor;
           }
@@ -172,7 +174,7 @@ function makeEl() {
 }
 
 /** Поднимает «страницу» и возвращает узлы + запускает код вьюера. */
-function mountPage({ cameraDenied }) {
+function mountPage({ cameraDenied, stabilizationPreview = false }) {
   const nodes = {
     '#ar-config': Object.assign(makeEl(), {
       textContent: JSON.stringify({
@@ -184,6 +186,7 @@ function mountPage({ cameraDenied }) {
         aspect: 0.6667,
         filterBeta: 6,
         smoothing: 0.22,
+        stabilizationPreview,
         music: '../../media/music/telegraph-am.mp3',
         musicVolume: 0.07,
         musicFade: 0.01,
@@ -208,6 +211,7 @@ function mountPage({ cameraDenied }) {
   const denied = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
   const bodyClasses = new Set();
 
+  globalThis.__AR_TEST_THREE = THREE;
   globalThis.__AR_TEST_MODE = cameraDenied ? 'deny-first' : 'ok';
   globalThis.__AR_NODES = nodes;
 
@@ -373,6 +377,47 @@ ok('все импорты (three.js, mind-ar, вьюер) разрешаются
       else if (audio.volume > 0.2) fail(`музыка слишком громкая для фона: ${audio.volume}`);
       else ok(`музыка: ${audio.src.split('/').pop()}, тихо (${audio.volume.toFixed(2)}) и зациклена (${audio.loop})`);
     }
+  }
+}
+
+/* ─────────── сценарий 3: пробная стабилизация в живом цикле ─────────── */
+{
+  const { nodes } = mountPage({ cameraDenied: false, stabilizationPreview: true });
+  await new Promise((r) => setTimeout(r, 100));
+  const ar = globalThis.window.__ar;
+  const anchor = ar?.anchors[0];
+  const visual = ar?.scene.children.find((child) => child !== anchor?.group);
+  if (!anchor?.onTargetUpdate || !visual || visual.children.length !== 1 || anchor.group.children.length !== 0) {
+    fail('пробная версия не создала отдельную группу видео');
+  } else {
+    anchor.group.matrix.makeTranslation(0, 0, -3);
+    anchor.onTargetFound();
+    anchor.onTargetUpdate();
+    ar.renderer.loop(0);
+    anchor.group.matrix.makeTranslation(0.1, 0, -3);
+    anchor.onTargetUpdate();
+    ar.renderer.loop(16);
+    const rawX = anchor.group.matrix.elements[12];
+    const visualX = visual.matrix.elements[12];
+    ar.renderer.loop(32);
+    const nextVisualX = visual.matrix.elements[12];
+    if (!(rawX === 0.1 && visualX > 0 && visualX < nextVisualX && nextVisualX < rawX && visual.visible)) fail('неверное сглаживание или изменена матрица трекера');
+    else ok('пробная стабилизация использует отдельную матрицу и обновляется между измерениями');
+    anchor.visible = false;
+    anchor.group.visible = false;
+    anchor.onTargetLost();
+    if (visual.visible) fail('видео осталось видимым после потери фото');
+    else ok('пробная стабилизация скрывается при потере фото');
+    anchor.visible = true;
+    anchor.group.visible = true;
+    anchor.group.matrix.makeTranslation(1, 0, -3);
+    anchor.onTargetFound();
+    anchor.onTargetUpdate();
+    if (!visual.visible || Math.abs(visual.matrix.elements[12] - 1) > 1e-8) fail('ошибка повторного обнаружения фото');
+    else ok('повторная находка не переносит старую позицию');
+    await nodes['#ar-pin'].dispatch('click');
+    if (visual.visible) fail('при закреплении старая поза не сброшена');
+    else ok('при закреплении старая поза сбрасывается');
   }
 }
 

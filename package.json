@@ -15,7 +15,7 @@
     "import": "node tools/import.mjs",
     "split": "node tools/split-archive.mjs",
     "optimize": "node tools/optimize-video.mjs",
-    "verify:ar": "node tools/verify-ar.mjs"
+    "verify:ar": "node tools/test-ar-stabilization.mjs && node tools/verify-ar.mjs"
   },
   "repository": {
     "type": "git",

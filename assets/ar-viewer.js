@@ -3,6 +3,7 @@
 // Пути относительные — работают и в корне домена, и в подпапке.
 import * as THREE from '../vendor/three/build/three.module.js';
 import { MindARThree } from '../vendor/mind-ar/dist/mindar-image-three.js';
+import { createPoseStabilizer } from './ar-pose-stabilizer.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const clamp = (v, min, max) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min);
@@ -239,7 +240,11 @@ async function start() {
 
   const { renderer, scene, camera } = mindarThree;
   const anchor = mindarThree.addAnchor(0);
-  const { video, mesh, layout } = buildVideoPlane(anchor, config);
+  // В пробной версии изображение рисуется отдельной группой: матрица MindAR
+  // остаётся нетронутой, а промежуточные кадры догоняют последнее измерение.
+  const stabilizer = config.stabilizationPreview ? createPoseStabilizer(anchor, scene) : null;
+  if (stabilizer) anchor.onTargetUpdate = () => stabilizer.capture();
+  const { video, mesh, layout } = buildVideoPlane(stabilizer || anchor, config);
 
   let playing = false;
 
@@ -354,6 +359,7 @@ async function start() {
   };
 
   anchor.onTargetLost = () => {
+    stabilizer?.reset();
     setStatus(false);
     showPinButton(false);
     fadeOutMusic();
@@ -385,7 +391,11 @@ async function start() {
   const targetScl = new THREE.Vector3(1, 1, 1);
   let smoothReady = false;
 
-  function stepSmoothing() {
+  function stepSmoothing(timeMs) {
+    if (stabilizer) {
+      stabilizer.step(timeMs);
+      return;
+    }
     if (!smoothing) return;
     const group = anchor.group;
     if (!group.visible) {
@@ -406,8 +416,8 @@ async function start() {
     group.matrix.compose(pos, quat, scl);
   }
 
-  renderer.setAnimationLoop(() => {
-    stepSmoothing();
+  renderer.setAnimationLoop((timeMs) => {
+    stepSmoothing(timeMs);
     renderer.render(scene, camera);
   });
 
@@ -444,6 +454,7 @@ async function start() {
     if (isPinned) return;
     isPinned = true;
     pinTime = video.currentTime || 0;
+    stabilizer?.reset();
 
     // останавливаем камеру и трекинг
     try {
@@ -481,6 +492,7 @@ async function start() {
     document.body.classList.remove('ar-is-pinned');
 
     // возвращаем камеру и трекинг
+    stabilizer?.reset();
     try {
       await mindarThree.start();
     } catch (err) {
@@ -488,8 +500,8 @@ async function start() {
       showMessage(`<h2>Камера не запустилась</h2>${cameraReason(err)}${fallbackCard('')}`);
       return;
     }
-    renderer.setAnimationLoop(() => {
-      stepSmoothing();
+    renderer.setAnimationLoop((timeMs) => {
+      stepSmoothing(timeMs);
       renderer.render(scene, camera);
     });
     // продолжаем с того же места и снова прячем до готового кадра

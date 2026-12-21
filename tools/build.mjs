@@ -35,7 +35,7 @@ function hashFile(file) {
   }
 }
 
-const ASSET_VERSION = ['assets/ar.css', 'assets/ar-viewer.js', 'assets/app.js', 'assets/compile.js']
+const ASSET_VERSION = ['assets/ar.css', 'assets/ar-viewer.js', 'assets/ar-pose-stabilizer.js', 'assets/app.js', 'assets/compile.js']
   .map((f) => hashFile(path.join(ROOT, f)))
   .join('-');
 
@@ -160,7 +160,7 @@ ${footer(depth)}
 `;
 }
 
-function arPage(it) {
+function arPage(it, { stabilizationPreview = false } = {}) {
   const depth = 2;
   const p = P(depth);
   const cfg = {
@@ -183,6 +183,7 @@ function arPage(it) {
     warmupTolerance: it.warmupTolerance,
     missTolerance: it.missTolerance,
     smoothing: it.smoothing,
+    ...(stabilizationPreview ? { stabilizationPreview: true } : {}),
     music: it.music ? `${p}${it.music}` : '',
     musicVolume: it.musicVolume ?? null,
     musicFade: it.musicFade ?? null,
@@ -426,6 +427,7 @@ function favicon() {
 const STATIC_FILES = [
   'assets/ar.css',
   'assets/ar-viewer.js',
+  'assets/ar-pose-stabilizer.js',
   'assets/app.js',
   'assets/compile.js',
   'vendor/qrcode/qrcode.js',
@@ -557,7 +559,15 @@ function writePages() {
   };
   for (const it of items) {
     pages[`ar/${it.id}/index.html`] = arPage(it);
+    if (process.env.PREVIEW === '1') pages[`ar-test/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true });
     pages[`c/${it.id}/index.html`] = cardPage(it);
+  }
+  if (process.env.PREVIEW === '1') {
+    const links = items.map((it) => `<li><a href="${encodeURIComponent(it.id)}/">${escapeHtml(it.title)}</a></li>`).join('\n');
+    pages['ar-test/index.html'] = `${head({ depth: 1, title: 'Проверка стабильности AR' })}
+<body>${topbar(1)}<main class="wrap"><h1>Проверка стабильности AR</h1>
+<p>Выберите плакат, разрешите камеру и наведите на него телефон. Это пробная версия: обычные QR-коды и страницы AR не изменены.</p>
+<ul>${links}</ul><p>Для сравнения можно открыть обычную AR-карточку с главной страницы.</p></main>${footer(1)}</body></html>`;
   }
   for (const [rel, html] of Object.entries(pages)) {
     const file = path.join(publicDir, rel);
