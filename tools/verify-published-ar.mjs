@@ -2,6 +2,7 @@
 // Проверка готовых страниц после сборки: основные QR должны открывать
 // ту же стабилизированную версию, которую согласовали в предпросмотре.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, readConfig, itemUrl } from './lib.mjs';
@@ -31,10 +32,14 @@ for (const item of items) {
   assert.equal(config.audio, item.audio, `${item.id}: настройка звука изменилась`);
   assert.equal(config.muted, !item.audio, `${item.id}: неверный звук при старте`);
   assert.equal(config.video, `../../${item.video}`);
-  assert.equal(config.target, `../../content/targets/${item.id}.mind`);
+  const targetFile = path.join(output, 'content/targets', `${item.id}.mind`);
+  assert.ok(fs.existsSync(targetFile), `${item.id}: нет файла метки`);
+  const targetVersion = crypto.createHash('sha1').update(fs.readFileSync(targetFile)).digest('hex').slice(0, 10);
+  assert.equal(config.target, `../../content/targets/${item.id}.mind?v=${targetVersion}`, `${item.id}: неверная версия метки`);
   assert.equal(config.hasTarget, true, `${item.id}: нет метки`);
   assert.ok(fs.existsSync(path.join(output, item.video)), `${item.id}: нет видео`);
-  assert.ok(fs.existsSync(path.join(output, 'content/targets', `${item.id}.mind`)), `${item.id}: нет файла метки`);
+  const photoVersion = crypto.createHash('sha1').update(fs.readFileSync(path.join(output, item.photo))).digest('hex').slice(0, 10);
+  assert.ok(html.includes(`src="../../${item.photo}?v=${photoVersion}"`), `${item.id}: неверная версия фото в подсказке`);
   assert.doesNotMatch(html, /<div id="ar-loading"/, `${item.id}: вернулась плашка ожидания`);
   assert.match(html, /id="ar-unmute" type="button" hidden>▶ Начать видео со звуком/, `${item.id}: нет запасной кнопки звука`);
   const previewPath = path.join(output, 'ar-test', item.id, 'index.html');

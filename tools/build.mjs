@@ -171,7 +171,8 @@ function arPage(it, { stabilizationPreview = false } = {}) {
     loop: it.loop,
     muted: it.muted,
     audio: it.audio,
-    target: `${p}content/targets/${it.id}.mind`,
+    // Обновлённая метка должна загружаться сразу, даже если браузер сохранил старую.
+    target: `${p}content/targets/${it.id}.mind?v=${hashFile(path.join(ROOT, 'content/targets', `${it.id}.mind`))}`,
     aspect: it.photoAspect || 4 / 3,
     videoAspect: it.videoAspect || 0,
     scale: it.scale,
@@ -222,7 +223,7 @@ function arPage(it, { stabilizationPreview = false } = {}) {
     <div class="ar-message-card">
       <h2>Как навести камеру</h2>
       <p>Держите телефон вертикально и наведите на это фото целиком — оно должно занимать половину кадра.</p>
-      <img class="ar-ref" src="${p}${it.photo}" alt="Фото-метка">
+      <img class="ar-ref" src="${p}${it.photo}?v=${hashFile(path.join(ROOT, it.photo))}" alt="Фото-метка">
       <p class="ar-tip">Свет должен падать на фото спереди, без бликов. Держите телефон неподвижно 1–2 секунды.</p>
       <button class="btn btn-accent btn-block" id="ar-help-close" type="button">Понятно</button>
     </div>
@@ -591,9 +592,7 @@ function writePreview() {
     const src = path.join(ROOT, 'media/video', `${it.id}-retimed.mp4`);
     if (!exists(src)) continue;
     copyFile(src, path.join(dir, `${it.id}.mp4`));
-    // На исходном ролике указано имя Михаил; основную карточку не меняем до
-    // согласования образца. В предпросмотре показываем имя с титра ролика.
-    const previewTitle = it.id === 'bonch' ? 'Михаил Александрович Бонч-Бруевич' : it.title;
+    const previewTitle = it.title;
     items2.push({ id: it.id, title: previewTitle, size: fs.statSync(src).size });
   }
   if (!items2.length) return;
