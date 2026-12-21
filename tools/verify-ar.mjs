@@ -150,7 +150,9 @@ function makeEl() {
     },
     removeEventListener() {},
     dispatch(type) {
-      return this.handlers[type]?.({ preventDefault() {}, target: { closest: () => null } });
+      globalThis.__AR_TEST_GESTURE = true;
+      try { return this.handlers[type]?.({ preventDefault() {}, target: { closest: () => null } }); }
+      finally { globalThis.__AR_TEST_GESTURE = false; }
     },
     setAttribute() {},
     getAttribute() {
@@ -163,6 +165,14 @@ function makeEl() {
     closest: () => null,
     getContext: () => null,
     play() {
+      this.playCalls = (this.playCalls || 0) + 1;
+      if (this.tagName === 'VIDEO' && !this.muted && globalThis.__AR_BLOCK_SOUND && !globalThis.__AR_SOUND_UNLOCKED) {
+        if (globalThis.__AR_TEST_GESTURE) globalThis.__AR_SOUND_UNLOCKED = true;
+        else return Promise.reject(Object.assign(new Error('Autoplay blocked'), { name: 'NotAllowedError' }));
+      }
+      if (this.tagName === 'VIDEO' && globalThis.__AR_HOLD_PLAY) {
+        return new Promise((resolve) => { globalThis.__AR_RESOLVE_PLAY = () => { this.paused = false; resolve(); }; });
+      }
       this.paused = false;
       return Promise.resolve();
     },
@@ -174,7 +184,7 @@ function makeEl() {
 }
 
 /** Поднимает «страницу» и возвращает узлы + запускает код вьюера. */
-function mountPage({ cameraDenied, stabilizationPreview = false }) {
+function mountPage({ cameraDenied, stabilizationPreview = false, blockSound = false }) {
   const nodes = {
     '#ar-config': Object.assign(makeEl(), {
       textContent: JSON.stringify({
@@ -187,6 +197,8 @@ function mountPage({ cameraDenied, stabilizationPreview = false }) {
         filterBeta: 6,
         smoothing: 0.22,
         stabilizationPreview,
+        audio: stabilizationPreview,
+        muted: !stabilizationPreview,
         music: '../../media/music/telegraph-am.mp3',
         musicVolume: 0.07,
         musicFade: 0.01,
@@ -201,6 +213,7 @@ function mountPage({ cameraDenied, stabilizationPreview = false }) {
     '#ar-pinned-back': makeEl(),
     '#ar-pinned-sound': makeEl(),
     '#ar-pin': Object.assign(makeEl(), { hidden: true }),
+    '#ar-unmute': Object.assign(makeEl(), { hidden: true }),
     '#ar-status': makeEl(),
     '#ar-status-text': makeEl(),
     '#ar-hint': makeEl(),
@@ -212,6 +225,12 @@ function mountPage({ cameraDenied, stabilizationPreview = false }) {
   const bodyClasses = new Set();
 
   globalThis.__AR_TEST_THREE = THREE;
+  globalThis.__AR_BLOCK_SOUND = blockSound;
+  globalThis.__AR_SOUND_UNLOCKED = false;
+  globalThis.__AR_TEST_GESTURE = false;
+  globalThis.__AR_TEST_VIDEO = null;
+  globalThis.__AR_HOLD_PLAY = false;
+  globalThis.__AR_RESOLVE_PLAY = null;
   globalThis.__AR_TEST_MODE = cameraDenied ? 'deny-first' : 'ok';
   globalThis.__AR_NODES = nodes;
 
@@ -240,7 +259,9 @@ function mountPage({ cameraDenied, stabilizationPreview = false }) {
     querySelectorAll: () => [],
     addEventListener() {},
     body: {
-      appendChild() {},
+      appendChild(node) {
+        if (node.tagName === 'VIDEO') globalThis.__AR_TEST_VIDEO = node;
+      },
       classList: {
         add: (c) => bodyClasses.add(c),
         remove: (c) => bodyClasses.delete(c),
@@ -419,6 +440,90 @@ ok('все импорты (three.js, mind-ar, вьюер) разрешаются
     if (visual.visible) fail('при закреплении старая поза не сброшена');
     else ok('при закреплении старая поза сбрасывается');
   }
+}
+
+/* ─────────── сценарий 4: браузер блокирует автозвук ─────────── */
+{
+  const { nodes } = mountPage({ cameraDenied: false, stabilizationPreview: true, blockSound: true });
+  await new Promise((r) => setTimeout(r, 100));
+  const anchor = globalThis.window.__ar.anchors[0];
+  const video = globalThis.__AR_TEST_VIDEO;
+  const button = nodes['#ar-unmute'];
+  anchor.onTargetFound();
+  anchor.onTargetUpdate();
+  await new Promise((r) => setTimeout(r, 0));
+  if (!video || !video.paused || video.muted || video.currentTime !== 0 || button.hidden || video.playCalls !== 1) {
+    fail('при запрете автозвука ролик должен ждать касания, не воспроизводясь без звука');
+  } else ok('при запрете автозвука начало видео не теряется, показана кнопка');
+  await button.dispatch('click');
+  if (video.paused || video.muted || !button.hidden || !globalThis.__AR_SOUND_UNLOCKED) fail('касание не запускает видео со звуком');
+  else ok('касание запускает видео со звуком и скрывает кнопку');
+  anchor.visible = false;
+  anchor.group.visible = false;
+  anchor.onTargetLost();
+  if (!video.paused || !button.hidden) fail('потеря фото не остановила видео');
+  else ok('при потере фото воспроизведение остановлено');
+  anchor.visible = true;
+  anchor.group.visible = true;
+  anchor.onTargetFound();
+  anchor.onTargetUpdate();
+  await new Promise((r) => setTimeout(r, 0));
+  if (video.paused || video.muted || !button.hidden) fail('после повторного наведения звук не продолжился');
+  else ok('после повторного наведения видео продолжает играть со звуком');
+}
+
+/* ─────────── сценарий 5: автозвук разрешён ─────────── */
+{
+  const { nodes } = mountPage({ cameraDenied: false, stabilizationPreview: true });
+  await new Promise((r) => setTimeout(r, 100));
+  const anchor = globalThis.window.__ar.anchors[0];
+  const video = globalThis.__AR_TEST_VIDEO;
+  anchor.onTargetFound();
+  anchor.onTargetUpdate();
+  await new Promise((r) => setTimeout(r, 0));
+  if (!video || video.paused || video.muted || !nodes['#ar-unmute'].hidden) fail('разрешённый браузером звук не запустился автоматически');
+  else ok('когда браузер разрешает автозвук, видео сразу запускается со звуком');
+}
+
+/* Потеря фото, пока браузер ещё запускает звук. */
+{
+  const { nodes } = mountPage({ cameraDenied: false, stabilizationPreview: true });
+  await new Promise((r) => setTimeout(r, 100));
+  const anchor = globalThis.window.__ar.anchors[0];
+  const video = globalThis.__AR_TEST_VIDEO;
+  globalThis.__AR_HOLD_PLAY = true;
+  anchor.onTargetFound();
+  anchor.visible = false;
+  anchor.group.visible = false;
+  anchor.onTargetLost();
+  globalThis.__AR_RESOLVE_PLAY();
+  await new Promise((r) => setTimeout(r, 0));
+  if (!video.paused || !nodes['#ar-unmute'].hidden) fail('задержанный запуск продолжил играть после потери фото');
+  else ok('задержанный запуск останавливается при потере фото');
+}
+
+/* После закрепления пробная камера не проигрывает видео до новой находки. */
+{
+  const { nodes } = mountPage({ cameraDenied: false, stabilizationPreview: true });
+  await new Promise((r) => setTimeout(r, 100));
+  const anchor = globalThis.window.__ar.anchors[0];
+  const video = globalThis.__AR_TEST_VIDEO;
+  anchor.onTargetFound();
+  anchor.onTargetUpdate();
+  await new Promise((r) => setTimeout(r, 0));
+  video.currentTime = 12;
+  await nodes['#ar-pin'].dispatch('click');
+  nodes['#ar-pinned-video'].currentTime = 15;
+  await nodes['#ar-pinned-back'].dispatch('click');
+  if (!video.paused || video.currentTime !== 15 || anchor.visible) fail('возврат к камере начал видео до повторного обнаружения');
+  else ok('после закрепления видео ждёт плакат и сохраняет время');
+  anchor.visible = true;
+  anchor.group.visible = true;
+  anchor.onTargetFound();
+  anchor.onTargetUpdate();
+  await new Promise((r) => setTimeout(r, 0));
+  if (video.paused || video.currentTime !== 15 || video.muted) fail('после возврата видео не продолжилось со звуком');
+  else ok('после возврата видео продолжается с нужного места и со звуком');
 }
 
 console.log(`\n${failed ? '✖' : '✅'} Дымовой тест ${failed ? 'провален' : 'пройден'}\n`);

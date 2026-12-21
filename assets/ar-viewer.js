@@ -247,6 +247,8 @@ async function start() {
   const { video, mesh, layout } = buildVideoPlane(stabilizer || anchor, config);
 
   let playing = false;
+  let isPinned = false;
+  let playAttempt = 0;
 
   // ── Фоновая музыка ────────────────────────────────────────────────────
   // Отдельный <audio>, а не дорожка внутри видео: так её легко приглушить,
@@ -305,6 +307,33 @@ async function start() {
     });
   }
 
+  // Пробная версия: если браузер блокирует автозвук, не проигрываем
+  // начало ролика без диктора. Кнопка вызывает play прямо из касания.
+  const playPreview = async () => {
+    if (!anchor.visible || isPinned) return;
+    const attempt = ++playAttempt;
+    video.muted = !config.audio;
+    try {
+      await video.play();
+      if (attempt !== playAttempt || !anchor.visible || isPinned) {
+        if (!anchor.visible || isPinned) video.pause();
+        return;
+      }
+      playing = true;
+      const btn = $('#ar-unmute');
+      if (btn) btn.hidden = true;
+      fadeInMusic();
+    } catch (err) {
+      if (attempt !== playAttempt || !anchor.visible || isPinned) return;
+      playing = false;
+      video.pause();
+      const btn = $('#ar-unmute');
+      if (btn) btn.hidden = false;
+      fadeOutMusic();
+      console.info('Для запуска видео требуется касание или повторная попытка', err?.name);
+    }
+  };
+
   const play = async () => {
     try {
       await video.play();
@@ -352,13 +381,19 @@ async function start() {
   anchor.onTargetFound = () => {
     setStatus(true);
     showPinButton(true);
-    fadeInMusic();
+    if (!stabilizer) fadeInMusic();
     revealWhenReady();
-    if (!playing) play();
+    if (stabilizer) playPreview();
+    else if (!playing) play();
     else video.play().catch(() => {});
   };
 
   anchor.onTargetLost = () => {
+    if (stabilizer) {
+      playAttempt++;
+      const btn = $('#ar-unmute');
+      if (btn) btn.hidden = true;
+    }
     stabilizer?.reset();
     setStatus(false);
     showPinButton(false);
@@ -429,12 +464,18 @@ async function start() {
   });
   $('#ar-help-close')?.addEventListener('click', () => {
     help?.classList.remove('show');
-    if (anchor.visible) video.play().catch(() => {});
+    if (anchor.visible) {
+      if (stabilizer) playPreview();
+      else video.play().catch(() => {});
+    }
   });
   help?.addEventListener('click', (ev) => {
     if (ev.target === help) {
       help.classList.remove('show');
-      if (anchor.visible) video.play().catch(() => {});
+      if (anchor.visible) {
+        if (stabilizer) playPreview();
+        else video.play().catch(() => {});
+      }
     }
   });
 
@@ -443,7 +484,6 @@ async function start() {
   const pinned = $('#ar-pinned');
   const pinnedVideo = $('#ar-pinned-video');
   const pinBtn = $('#ar-pin');
-  let isPinned = false;
   let pinTime = 0;
 
   const showPinButton = (on) => {
@@ -454,7 +494,14 @@ async function start() {
     if (isPinned) return;
     isPinned = true;
     pinTime = video.currentTime || 0;
-    stabilizer?.reset();
+    if (stabilizer) {
+      playAttempt++;
+      stabilizer.reset();
+      anchor.visible = false;
+      anchor.group.visible = false;
+      const btn = $('#ar-unmute');
+      if (btn) btn.hidden = true;
+    }
 
     // останавливаем камеру и трекинг
     try {
@@ -478,7 +525,7 @@ async function start() {
     }
     // если звук был выключен — показать кнопку включения
     const soundBtn = $('#ar-pinned-sound');
-    if (soundBtn) soundBtn.hidden = !video.muted;
+    if (soundBtn) soundBtn.hidden = stabilizer ? !pinnedVideo.muted && !pinnedVideo.paused : !video.muted;
   };
 
   const unpin = async () => {
@@ -515,7 +562,8 @@ async function start() {
     };
     if ('requestVideoFrameCallback' in video) video.requestVideoFrameCallback(resume);
     else video.addEventListener('loadeddata', resume, { once: true });
-    video.play().catch(() => {});
+    if (!stabilizer) video.play().catch(() => {});
+    else if (anchor.visible && anchor.group.visible) playPreview();
     if (!anchor.visible) fadeOutMusic();
   };
 
@@ -527,15 +575,21 @@ async function start() {
     video.muted = false;
     try {
       await pinnedVideo.play();
+      const soundBtn = $('#ar-pinned-sound');
+      if (soundBtn) soundBtn.hidden = true;
     } catch (err) {
       console.warn(err);
     }
-    const soundBtn = $('#ar-pinned-sound');
-    if (soundBtn) soundBtn.hidden = true;
   });
 
   const unmuteBtn = $('#ar-unmute');
   unmuteBtn?.addEventListener('click', async () => {
+    if (stabilizer) {
+      // Оба вызова начинаются синхронно внутри касания, не после await.
+      if (anchor.visible && !isPinned) fadeInMusic();
+      await playPreview();
+      return;
+    }
     video.muted = false;
     try {
       await video.play();
@@ -548,6 +602,14 @@ async function start() {
   // тап по экрану — пауза/воспроизведение
   $('#ar-container')?.addEventListener('click', (ev) => {
     if (ev.target.closest('button, a')) return;
+    if (stabilizer) {
+      if (!anchor.visible || isPinned) return;
+      if (video.paused) {
+        fadeInMusic();
+        playPreview();
+      } else video.pause();
+      return;
+    }
     // браузеры не дают запустить звук до касания — первый тап включает музыку
     if (music && !musicOn && anchor.visible) fadeInMusic();
     if (video.paused) video.play().catch(() => {});

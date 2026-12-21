@@ -274,6 +274,10 @@ body.ar-page {
 .ar-hud-text p { margin: 0; font-size: 13px; color: rgba(255, 255, 255, 0.72); }
 
 .ar-hud-actions { display: flex; gap: 8px; flex-shrink: 0; }
+/* В пробной версии кнопка звука появляется лишь при запрете автозапуска. */
+.ar-preview .ar-hud [hidden] { display: none !important; }
+.ar-preview .ar-hud-actions { flex-direction: column; align-items: flex-end; }
+.ar-preview #ar-unmute { max-width: 190px; font-size: 14px; text-align: center; }
 
 .icon-btn {
   width: 44px;
