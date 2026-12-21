@@ -48,6 +48,11 @@ jobs:
           PREVIEW: "1"
           # владелец приводится к нижнему регистру в tools/lib.mjs
 
+      - name: Проверка основных AR-страниц и QR
+        run: npm run verify:published-ar
+        env:
+          SITE_BASE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
