@@ -166,7 +166,8 @@ ${footer(depth)}
 `;
 }
 
-function arPage(it, { stabilizationPreview = false, lockedPosePreview = false, surfacePosePreview = false } = {}) {
+function arPage(it, { stabilizationPreview = false, lockedPosePreview = false, surfacePosePreview = false, surfaceFillPreview = false } = {}) {
+  if (surfaceFillPreview && !surfacePosePreview) throw new Error('Заполнение плаката требует пробной привязки к поверхности');
   const depth = 2;
   const p = P(depth);
   const cfg = {
@@ -197,6 +198,7 @@ function arPage(it, { stabilizationPreview = false, lockedPosePreview = false, s
     ...(stabilizationPreview ? { stabilizationPreview: true } : {}),
     ...(lockedPosePreview || surfacePosePreview ? { lockedPosePreview: true } : {}),
     ...(surfacePosePreview ? { surfacePosePreview: true } : {}),
+    ...(surfaceFillPreview ? { surfaceFillPreview: true } : {}),
     music: it.music ? `${p}${it.music}` : '',
     musicVolume: it.musicVolume ?? null,
     musicFade: it.musicFade ?? null,
@@ -588,6 +590,7 @@ function writePages() {
       pages[`ar-test/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true });
       pages[`ar-locked-test/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true, lockedPosePreview: true });
       pages[`ar-surface-test/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true, surfacePosePreview: true });
+      pages[`ar-full-poster-test/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true, surfacePosePreview: true, surfaceFillPreview: true });
     }
     pages[`c/${it.id}/index.html`] = cardPage(it);
   }
@@ -605,6 +608,10 @@ function writePages() {
 <body>${topbar(1)}<main class="wrap section"><h1>Видео на плоскости плаката — проба</h1>
 <p>Выберите нужный плакат, разрешите камеру и наведите на него телефон. Медленно подвигайте телефоном, не убирая плакат из кадра.</p>
 <ul>${links}</ul><p>Это новая проба. Основные QR-коды пока не изменены.</p></main>${footer(1)}</body></html>`;
+    pages['ar-full-poster-test/index.html'] = `${head({ depth: 1, title: 'Проба видео по размеру плаката' })}
+<body>${topbar(1)}<main class="wrap section"><h1>Видео по размеру плаката</h1>
+<p>Выберите плакат и наведите на него камеру. В этой пробе видео заполняет плакат без обрезки кадра.</p>
+<ul>${links}</ul><p>Это пробная версия; основные QR-коды пока не менялись.</p></main>${footer(1)}</body></html>`;
   }
   for (const [rel, html] of Object.entries(pages)) {
     const file = path.join(publicDir, rel);

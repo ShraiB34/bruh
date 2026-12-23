@@ -184,7 +184,7 @@ function makeEl() {
 }
 
 /** Поднимает «страницу» и возвращает узлы + запускает код вьюера. */
-function mountPage({ cameraDenied, stabilizationPreview = false, lockedPosePreview = false, surfacePosePreview = false, blockSound = false, musicEnabled = true }) {
+function mountPage({ cameraDenied, stabilizationPreview = false, lockedPosePreview = false, surfacePosePreview = false, surfaceFillPreview = false, blockSound = false, musicEnabled = true }) {
   const nodes = {
     '#ar-config': Object.assign(makeEl(), {
       textContent: JSON.stringify({
@@ -200,6 +200,7 @@ function mountPage({ cameraDenied, stabilizationPreview = false, lockedPosePrevi
         stabilizationPreview,
         lockedPosePreview: lockedPosePreview || surfacePosePreview,
         surfacePosePreview,
+        surfaceFillPreview,
         audio: stabilizationPreview,
         muted: !stabilizationPreview,
         music: musicEnabled ? '../../media/music/telegraph-am.mp3' : '',
@@ -573,6 +574,29 @@ ok('все импорты (three.js, mind-ar, вьюер) разрешаются
       mesh.material.map.repeat.x !== 1 || mesh.material.map.repeat.y !== 1) {
     fail('видео выходит за плакат, обрезано, изменило пропорции или не находится в его плоскости');
   } else ok('проба: видео целиком в границах и плоскости плаката, фильтр MindAR задан');
+}
+
+/* Заполнение: четыре угла плоскости — точно углы плаката; текстура не обрезана. */
+{
+  mountPage({ cameraDenied: false, stabilizationPreview: true, surfacePosePreview: true, surfaceFillPreview: true });
+  await new Promise((r) => setTimeout(r, 100));
+  const ar = globalThis.window.__ar;
+  const anchor = ar.anchors[0];
+  const visual = ar.scene.children.find((child) => child !== anchor.group);
+  const mesh = visual.children[0];
+  const posterHeight = 1 / 0.6667;
+  const video = globalThis.__AR_TEST_VIDEO;
+  const checkFit = () => ar.initArgs.filterBeta === 200 && mesh.position.x === 0 && mesh.position.y === 0 && mesh.position.z === 0 &&
+    mesh.rotation.x === 0 && mesh.rotation.y === 0 && mesh.rotation.z === 0 &&
+    Math.abs(mesh.scale.x - 1) < 1e-8 && Math.abs(mesh.scale.y - posterHeight) < 1e-8 &&
+    mesh.material.map.repeat.x === 1 && mesh.material.map.repeat.y === 1 &&
+    mesh.material.map.offset.x === 0 && mesh.material.map.offset.y === 0;
+  const initial = checkFit();
+  video.videoWidth = 1920;
+  video.videoHeight = 1080;
+  video.dispatch('loadedmetadata');
+  if (!initial || !checkFit()) fail('проба не покрывает ровно плакат или кадр обрезан после загрузки метаданных');
+  else ok('заполнение: весь кадр без обрезки в границах и плоскости плаката до и после метаданных');
 }
 
 /* Для роликов со встроенной музыкой отдельный фоновый плеер не создаётся. */

@@ -146,7 +146,12 @@ function buildVideoPlane(anchor, cfg) {
     let width;
     let height;
 
-    if (presentation === 'screen') {
+    if (cfg.surfaceFillPreview && presentation === 'flat') {
+      // Дословно весь кадр на площади плаката: без обрезки и полей. При
+      // разных пропорциях кадра и плаката изображение слегка растягивается.
+      width = photoW;
+      height = photoH;
+    } else if (presentation === 'screen') {
       // видео «экраном», по ширине фото, с сохранением пропорций видео
       width = targetW;
       height = width / videoAspect;
@@ -180,7 +185,7 @@ function buildVideoPlane(anchor, cfg) {
     } else {
       // строго в плоскости плаката, чуть впереди — «ожившая картина»
       mesh.rotation.set(0, 0, 0);
-      mesh.position.set(0, cfg.offsetY ? cfg.offsetY * photoH : 0, cfg.surfacePosePreview ? 0 : 0.01);
+      mesh.position.set(0, cfg.surfaceFillPreview ? 0 : cfg.offsetY ? cfg.offsetY * photoH : 0, cfg.surfacePosePreview ? 0 : 0.01);
     }
   };
   layout();
