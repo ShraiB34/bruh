@@ -8,10 +8,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { once } from 'node:events';
 import { finished } from 'node:stream/promises';
-import { Zip, ZipPassThrough } from 'fflate';
+import { Zip, ZipPassThrough, zipSync } from 'fflate';
 import { ROOT, readConfig, itemUrl, ensureDir, copyFile, exists, humanSize, escapeHtml } from './lib.mjs';
 import { imageSize, videoSize, hasAudibleTrack } from './media.mjs';
-import { qrSvg } from './qr.mjs';
+import { qrSvg, qrPng } from './qr.mjs';
 import { buildTarget } from './build-target.mjs';
 
 const args = process.argv.slice(2);
@@ -319,6 +319,7 @@ ${topbar(depth, 'qr')}
     </div>
     <button class="btn" onclick="window.print()">Печать</button>
   </div>
+  <p class="no-print"><a class="btn btn-accent" href="qr-codes-png.zip" download>Скачать все QR-коды в PNG</a></p>
   <div class="notice no-print" style="margin-bottom:20px">
     <span>🖨️</span>
     <span><strong>Совет:</strong> печатайте QR не меньше 30×30 мм, с белым полем вокруг. Файлы также лежат в <span class="mono">public/qr/</span> — векторные SVG, годятся и для типографии, и для быстрой печати.</span>
@@ -704,9 +705,16 @@ async function writeVideoDownload() {
 }
 
 function writeQr() {
-  for (const it of items) {
-    fs.writeFileSync(path.join(publicDir, 'qr', `${it.id}.svg`), qrSvg(itemUrl(baseUrl, it.id), { size: 1024 }));
+  const dir = path.join(publicDir, 'qr');
+  const pngFiles = {};
+  for (const [index, it] of items.entries()) {
+    const url = itemUrl(baseUrl, it.id);
+    fs.writeFileSync(path.join(dir, `${it.id}.svg`), qrSvg(url, { size: 1024 }));
+    const png = qrPng(url);
+    fs.writeFileSync(path.join(dir, `${it.id}.png`), png);
+    pngFiles[`${String(index + 1).padStart(2, '0')}-${it.id}.png`] = png;
   }
+  fs.writeFileSync(path.join(dir, 'qr-codes-png.zip'), zipSync(pngFiles, { level: 0, mtime: new Date('2020-01-01T00:00:00Z') }));
 }
 
 async function writeTargets() {

@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
 import path from 'node:path';
+import { createCanvas } from '@napi-rs/canvas';
 import { ROOT } from './lib.mjs';
 
 let qrFactory = null;
@@ -30,6 +31,21 @@ export function qrMatrix(text, ecc = 'M') {
     rows.push(row);
   }
   return rows;
+}
+
+/** PNG для печати: целые пиксели, квадратные модули и белая тихая зона. */
+export function qrPng(text, { moduleSize = 28, margin = 4, ecc = 'M' } = {}) {
+  const rows = qrMatrix(text, ecc);
+  const size = (rows.length + margin * 2) * moduleSize;
+  const canvas = createCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#000000';
+  rows.forEach((row, r) => row.forEach((dark, c) => {
+    if (dark) ctx.fillRect((c + margin) * moduleSize, (r + margin) * moduleSize, moduleSize, moduleSize);
+  }));
+  return canvas.toBuffer('image/png');
 }
 
 /** SVG с «тихой зоной», чёрными модулями и скруглением модулей (мягкий вид). */

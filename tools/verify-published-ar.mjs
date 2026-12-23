@@ -6,6 +6,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { unzipSync } from 'fflate';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import jsQR from 'jsqr';
 import { ROOT, readConfig, itemUrl } from './lib.mjs';
 import { qrSvg } from './qr.mjs';
 
@@ -60,4 +62,24 @@ for (const [index, item] of items.entries()) {
   assert.equal(digest(archive[name]), digest(fs.readFileSync(path.join(output, item.video))), `${name} отличается от сайта`);
 }
 console.log('  ✔ архив содержит все актуальные видео без изменений');
-console.log('✅ Проверка опубликованных AR-страниц и архива пройдена');
+
+// Декодируем реальные PNG из ZIP, чтобы проверить не только наличие файлов,
+// но и читаемость каждого QR-кода и адрес, на который он ведёт.
+const qrArchive = unzipSync(fs.readFileSync(path.join(output, 'qr/qr-codes-png.zip')));
+assert.equal(Object.keys(qrArchive).length, items.length, 'неверное число PNG в архиве QR-кодов');
+for (const [index, item] of items.entries()) {
+  const name = `${String(index + 1).padStart(2, '0')}-${item.id}.png`;
+  const png = qrArchive[name];
+  assert.ok(png, `нет ${name} в архиве QR-кодов`);
+  assert.deepEqual(Buffer.from(png), fs.readFileSync(path.join(output, 'qr', `${item.id}.png`)), `${name} отличается от PNG на сайте`);
+  const image = await loadImage(Buffer.from(png));
+  assert.equal(image.width, image.height, `${name}: изображение не квадратное`);
+  assert.ok(image.width >= 800, `${name}: недостаточное разрешение`);
+  const canvas = createCanvas(image.width, image.height);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(image, 0, 0);
+  const decoded = jsQR(ctx.getImageData(0, 0, image.width, image.height).data, image.width, image.height);
+  assert.equal(decoded?.data, itemUrl(baseUrl, item.id), `${name}: QR не читается или ведёт на неверный адрес`);
+  console.log(`  ✔ ${name}: PNG ${image.width}×${image.height}, адрес QR прочитан`);
+}
+console.log('✅ Проверка опубликованных AR-страниц и архивов пройдена');
