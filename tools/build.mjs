@@ -38,7 +38,7 @@ function hashFile(file) {
   }
 }
 
-const ASSET_VERSION = ['assets/ar.css', 'assets/ar-viewer.js', 'assets/ar-pose-stabilizer.js', 'assets/app.js', 'assets/compile.js']
+const ASSET_VERSION = ['assets/ar.css', 'assets/ar-viewer.js', 'assets/ar-pose-stabilizer.js', 'assets/ar-pose-stabilizer-locked.js', 'assets/app.js', 'assets/compile.js']
   .map((f) => hashFile(path.join(ROOT, f)))
   .join('-');
 
@@ -163,7 +163,7 @@ ${footer(depth)}
 `;
 }
 
-function arPage(it, { stabilizationPreview = false } = {}) {
+function arPage(it, { stabilizationPreview = false, lockedPosePreview = false } = {}) {
   const depth = 2;
   const p = P(depth);
   const cfg = {
@@ -189,6 +189,7 @@ function arPage(it, { stabilizationPreview = false } = {}) {
     missTolerance: it.missTolerance,
     smoothing: it.smoothing,
     ...(stabilizationPreview ? { stabilizationPreview: true } : {}),
+    ...(lockedPosePreview ? { lockedPosePreview: true } : {}),
     music: it.music ? `${p}${it.music}` : '',
     musicVolume: it.musicVolume ?? null,
     musicFade: it.musicFade ?? null,
@@ -434,6 +435,7 @@ const STATIC_FILES = [
   'assets/ar.css',
   'assets/ar-viewer.js',
   'assets/ar-pose-stabilizer.js',
+  'assets/ar-pose-stabilizer-locked.js',
   'assets/app.js',
   'assets/compile.js',
   'vendor/qrcode/qrcode.js',
@@ -448,7 +450,14 @@ const STATIC_FILES = [
 function copyStatic() {
   for (const rel of STATIC_FILES) {
     const src = path.join(ROOT, rel);
-    if (exists(src)) copyFile(src, path.join(publicDir, rel));
+    if (!exists(src)) continue;
+    if (rel === 'assets/ar-viewer.js') {
+      let code = fs.readFileSync(src, 'utf8');
+      for (const name of ['ar-pose-stabilizer.js', 'ar-pose-stabilizer-locked.js']) {
+        code = code.replace(`'./${name}'`, `'./${name}?v=${hashFile(path.join(ROOT, 'assets', name))}'`);
+      }
+      fs.writeFileSync(path.join(publicDir, rel), code);
+    } else copyFile(src, path.join(publicDir, rel));
   }
 }
 
@@ -567,7 +576,10 @@ function writePages() {
     // Одобренный режим стабилизации и запуска со звуком теперь используется
     // основными AR-страницами; существующие QR ведут на эти же адреса.
     pages[`ar/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true });
-    if (process.env.PREVIEW === '1') pages[`ar-test/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true });
+    if (process.env.PREVIEW === '1') {
+      pages[`ar-test/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true });
+      pages[`ar-locked-test/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true, lockedPosePreview: true });
+    }
     pages[`c/${it.id}/index.html`] = cardPage(it);
   }
   if (process.env.PREVIEW === '1') {
@@ -576,6 +588,10 @@ function writePages() {
 <body>${topbar(1)}<main class="wrap"><h1>Проверка стабильности AR</h1>
 <p>Выберите плакат, разрешите камеру и наведите на него телефон. Здесь используются те же настройки AR, что и на основных страницах.</p>
 <ul>${links}</ul><p>Основные AR-карточки также доступны с главной страницы и по QR-кодам.</p></main>${footer(1)}</body></html>`;
+    pages['ar-locked-test/index.html'] = `${head({ depth: 1, title: 'Проверка привязки к плакату' })}
+<body>${topbar(1)}<main class="wrap section"><h1>Проверка привязки к плакату</h1>
+<p>Выберите плакат, разрешите доступ к камере и наведите на него телефон. Медленно переместите и поверните телефон, не убирая плакат из кадра.</p>
+<ul>${links}</ul><p>Это пробная версия. Основные QR-коды пока не менялись.</p></main>${footer(1)}</body></html>`;
   }
   for (const [rel, html] of Object.entries(pages)) {
     const file = path.join(publicDir, rel);

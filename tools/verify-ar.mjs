@@ -184,7 +184,7 @@ function makeEl() {
 }
 
 /** Поднимает «страницу» и возвращает узлы + запускает код вьюера. */
-function mountPage({ cameraDenied, stabilizationPreview = false, blockSound = false, musicEnabled = true }) {
+function mountPage({ cameraDenied, stabilizationPreview = false, lockedPosePreview = false, blockSound = false, musicEnabled = true }) {
   const nodes = {
     '#ar-config': Object.assign(makeEl(), {
       textContent: JSON.stringify({
@@ -197,6 +197,7 @@ function mountPage({ cameraDenied, stabilizationPreview = false, blockSound = fa
         filterBeta: 6,
         smoothing: 0.22,
         stabilizationPreview,
+        lockedPosePreview,
         audio: stabilizationPreview,
         muted: !stabilizationPreview,
         music: musicEnabled ? '../../media/music/telegraph-am.mp3' : '',
@@ -524,6 +525,34 @@ ok('все импорты (three.js, mind-ar, вьюер) разрешаются
   await new Promise((r) => setTimeout(r, 0));
   if (video.paused || video.currentTime !== 15 || video.muted) fail('после возврата видео не продолжилось со звуком');
   else ok('после возврата видео продолжается с нужного места и со звуком');
+}
+
+/* Пробная привязка: видео плоское и меняет позу вместе с изображением цели. */
+{
+  mountPage({ cameraDenied: false, stabilizationPreview: true, lockedPosePreview: true });
+  await new Promise((r) => setTimeout(r, 100));
+  const ar = globalThis.window.__ar;
+  const anchor = ar.anchors[0];
+  const visual = ar.scene.children.find((child) => child !== anchor.group);
+  const target = new THREE.Matrix4().compose(new THREE.Vector3(.3, .1, -3), new THREE.Quaternion().setFromEuler(new THREE.Euler(.15, .4, -.2)), new THREE.Vector3(1, 1, 1));
+  anchor.group.matrix.copy(target);
+  anchor.onTargetFound();
+  anchor.onTargetUpdate();
+  const mesh = visual.children[0];
+  if (!visual.visible || !visual.matrix.elements.every((v, i) => Math.abs(v - target.elements[i]) < 1e-8) ||
+      mesh.rotation.x !== 0 || mesh.rotation.y !== 0 || mesh.rotation.z !== 0) {
+    fail('пробное видео не лежит в плоскости отслеживаемого плаката');
+  } else {
+    const before = visual.matrix.clone();
+    ar.renderer.loop(0);
+    ar.renderer.loop(16);
+    if (!before.equals(visual.matrix)) fail('поза переместилась без нового измерения');
+    else ok('пробная привязка повторяет позу плаката и не скользит между измерениями');
+  }
+  anchor.visible = anchor.group.visible = false;
+  anchor.onTargetLost();
+  if (visual.visible) fail('пробное видео осталось видно после потери цели');
+  else ok('при потере плаката пробное видео скрывается');
 }
 
 /* Для роликов со встроенной музыкой отдельный фоновый плеер не создаётся. */

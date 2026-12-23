@@ -14,6 +14,11 @@ import { qrSvg } from './qr.mjs';
 const { items, baseUrl } = readConfig();
 const output = path.join(ROOT, 'public');
 const data = JSON.parse(fs.readFileSync(path.join(output, 'data.json'), 'utf8'));
+const viewer = fs.readFileSync(path.join(output, 'assets/ar-viewer.js'), 'utf8');
+for (const name of ['ar-pose-stabilizer.js', 'ar-pose-stabilizer-locked.js']) {
+  const version = crypto.createHash('sha1').update(fs.readFileSync(path.join(output, 'assets', name))).digest('hex').slice(0, 10);
+  assert.ok(viewer.includes(`'./${name}?v=${version}'`), `${name}: браузер может загрузить старый модуль`);
+}
 const htmlFor = (dir, id) => fs.readFileSync(path.join(output, dir, id, 'index.html'), 'utf8');
 const configFor = (html) => {
   const match = html.match(/<script type="application\/json" id="ar-config">(.*?)<\/script>/s);
@@ -31,6 +36,7 @@ for (const item of items) {
   assert.equal(published.ar, `ar/${item.id}/`);
   assert.equal(fs.readFileSync(path.join(output, 'qr', `${item.id}.svg`), 'utf8'), qrSvg(published.url, { size: 1024 }), `${item.id}: QR ведёт на другой адрес`);
   assert.equal(config.stabilizationPreview, true, `${item.id}: стабилизация не включена`);
+  assert.equal(config.lockedPosePreview, undefined, `${item.id}: пробный вариант включён на основном QR`);
   assert.equal(config.presentation, 'flat', `${item.id}: видео не плоское`);
   assert.equal(config.audio, item.audio, `${item.id}: настройка звука изменилась`);
   assert.equal(config.muted, !item.audio, `${item.id}: неверный звук при старте`);
@@ -50,6 +56,11 @@ for (const item of items) {
   assert.match(html, /id="ar-unmute" type="button" hidden>▶ Начать видео со звуком/, `${item.id}: нет запасной кнопки звука`);
   const previewPath = path.join(output, 'ar-test', item.id, 'index.html');
   if (fs.existsSync(previewPath)) assert.deepEqual(configFor(fs.readFileSync(previewPath, 'utf8')), config, `${item.id}: основная версия отличается от образца`);
+  const lockedPath = path.join(output, 'ar-locked-test', item.id, 'index.html');
+  if (fs.existsSync(lockedPath)) {
+    const locked = configFor(fs.readFileSync(lockedPath, 'utf8'));
+    assert.deepEqual(locked, { ...config, lockedPosePreview: true }, `${item.id}: экспериментальная версия изменила другие настройки`);
+  }
   console.log(`  ✔ ${item.id}: AR, QR, метка, видео и настройки совпадают`);
 }
 // Архив отдаётся пользователю: проверяем состав и точное совпадение файлов.
