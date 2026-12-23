@@ -4,6 +4,7 @@
 import * as THREE from '../vendor/three/build/three.module.js';
 import { MindARThree } from '../vendor/mind-ar/dist/mindar-image-three.js';
 import { createPoseStabilizer } from './ar-pose-stabilizer.js';
+import { createLockedPoseStabilizer } from './ar-pose-stabilizer-locked.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const clamp = (v, min, max) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min);
@@ -242,7 +243,9 @@ async function start() {
   const anchor = mindarThree.addAnchor(0);
   // В пробной версии изображение рисуется отдельной группой: матрица MindAR
   // остаётся нетронутой, а промежуточные кадры догоняют последнее измерение.
-  const stabilizer = config.stabilizationPreview ? createPoseStabilizer(anchor, scene) : null;
+  const stabilizer = config.lockedPosePreview
+    ? createLockedPoseStabilizer(anchor, scene)
+    : config.stabilizationPreview ? createPoseStabilizer(anchor, scene) : null;
   if (stabilizer) anchor.onTargetUpdate = () => stabilizer.capture();
   const { video, mesh, layout } = buildVideoPlane(stabilizer || anchor, config);
 
