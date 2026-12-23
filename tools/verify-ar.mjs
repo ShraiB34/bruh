@@ -184,7 +184,7 @@ function makeEl() {
 }
 
 /** Поднимает «страницу» и возвращает узлы + запускает код вьюера. */
-function mountPage({ cameraDenied, stabilizationPreview = false, lockedPosePreview = false, blockSound = false, musicEnabled = true }) {
+function mountPage({ cameraDenied, stabilizationPreview = false, lockedPosePreview = false, surfacePosePreview = false, blockSound = false, musicEnabled = true }) {
   const nodes = {
     '#ar-config': Object.assign(makeEl(), {
       textContent: JSON.stringify({
@@ -194,10 +194,12 @@ function mountPage({ cameraDenied, stabilizationPreview = false, lockedPosePrevi
         target: '../../content/targets/bell.mind',
         hasTarget: true,
         aspect: 0.6667,
-        filterBeta: 6,
+        filterBeta: surfacePosePreview ? 200 : 6,
         smoothing: 0.22,
+        fit: surfacePosePreview ? 'contain' : 'cover',
         stabilizationPreview,
-        lockedPosePreview,
+        lockedPosePreview: lockedPosePreview || surfacePosePreview,
+        surfacePosePreview,
         audio: stabilizationPreview,
         muted: !stabilizationPreview,
         music: musicEnabled ? '../../media/music/telegraph-am.mp3' : '',
@@ -553,6 +555,24 @@ ok('все импорты (three.js, mind-ar, вьюер) разрешаются
   anchor.onTargetLost();
   if (visual.visible) fail('пробное видео осталось видно после потери цели');
   else ok('при потере плаката пробное видео скрывается');
+}
+
+/* Образец: видео целиком внутри плаката и в его собственной плоскости. */
+{
+  mountPage({ cameraDenied: false, stabilizationPreview: true, surfacePosePreview: true });
+  await new Promise((r) => setTimeout(r, 100));
+  const ar = globalThis.window.__ar;
+  const anchor = ar.anchors[0];
+  const visual = ar.scene.children.find((child) => child !== anchor.group);
+  const mesh = visual.children[0];
+  const posterHeight = 1 / 0.6667;
+  if (ar.initArgs.filterBeta !== 200 || mesh.position.z !== 0 || mesh.position.x !== 0 || mesh.position.y !== 0 ||
+      mesh.rotation.x !== 0 || mesh.rotation.y !== 0 || mesh.rotation.z !== 0 ||
+      mesh.scale.x > 1 + 1e-8 || mesh.scale.y > posterHeight + 1e-8 ||
+      Math.abs(mesh.scale.x / mesh.scale.y - 1080 / 1920) > 1e-8 ||
+      mesh.material.map.repeat.x !== 1 || mesh.material.map.repeat.y !== 1) {
+    fail('видео выходит за плакат, обрезано, изменило пропорции или не находится в его плоскости');
+  } else ok('проба: видео целиком в границах и плоскости плаката, фильтр MindAR задан');
 }
 
 /* Для роликов со встроенной музыкой отдельный фоновый плеер не создаётся. */

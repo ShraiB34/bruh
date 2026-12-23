@@ -38,7 +38,10 @@ function hashFile(file) {
   }
 }
 
-const ASSET_VERSION = ['assets/ar.css', 'assets/ar-viewer.js', 'assets/ar-pose-stabilizer.js', 'assets/ar-pose-stabilizer-locked.js', 'assets/app.js', 'assets/compile.js']
+const moduleVersion = (name) => hashFile(path.join(ROOT, 'assets', name)) +
+  (name === 'ar-pose-stabilizer-surface.js' ? `-${hashFile(path.join(ROOT, 'assets/ar-pose-stabilizer-locked.js'))}` : '');
+
+const ASSET_VERSION = ['assets/ar.css', 'assets/ar-viewer.js', 'assets/ar-pose-stabilizer.js', 'assets/ar-pose-stabilizer-locked.js', 'assets/ar-pose-stabilizer-surface.js', 'assets/app.js', 'assets/compile.js']
   .map((f) => hashFile(path.join(ROOT, f)))
   .join('-');
 
@@ -163,7 +166,7 @@ ${footer(depth)}
 `;
 }
 
-function arPage(it, { stabilizationPreview = false, lockedPosePreview = false } = {}) {
+function arPage(it, { stabilizationPreview = false, lockedPosePreview = false, surfacePosePreview = false } = {}) {
   const depth = 2;
   const p = P(depth);
   const cfg = {
@@ -181,15 +184,19 @@ function arPage(it, { stabilizationPreview = false, lockedPosePreview = false } 
     videoAspect: it.videoAspect || 0,
     scale: it.scale,
     presentation: it.presentation || 'flat',
-    fit: it.fit || 'cover',
+    // В образце видео целиком помещается в размеры плаката, без выхода за его края.
+    fit: surfacePosePreview ? 'contain' : it.fit || 'cover',
     offsetY: it.offsetY,
     filterMinCF: it.filterMinCF,
-    filterBeta: it.filterBeta,
+    // Быстрее обновляем ориентацию в фильтре MindAR; мелкую дрожь затем
+    // сглаживает отдельный фильтр позы. Только для пробной страницы.
+    filterBeta: surfacePosePreview ? 200 : it.filterBeta,
     warmupTolerance: it.warmupTolerance,
     missTolerance: it.missTolerance,
     smoothing: it.smoothing,
     ...(stabilizationPreview ? { stabilizationPreview: true } : {}),
-    ...(lockedPosePreview ? { lockedPosePreview: true } : {}),
+    ...(lockedPosePreview || surfacePosePreview ? { lockedPosePreview: true } : {}),
+    ...(surfacePosePreview ? { surfacePosePreview: true } : {}),
     music: it.music ? `${p}${it.music}` : '',
     musicVolume: it.musicVolume ?? null,
     musicFade: it.musicFade ?? null,
@@ -436,6 +443,7 @@ const STATIC_FILES = [
   'assets/ar-viewer.js',
   'assets/ar-pose-stabilizer.js',
   'assets/ar-pose-stabilizer-locked.js',
+  'assets/ar-pose-stabilizer-surface.js',
   'assets/app.js',
   'assets/compile.js',
   'vendor/qrcode/qrcode.js',
@@ -451,10 +459,10 @@ function copyStatic() {
   for (const rel of STATIC_FILES) {
     const src = path.join(ROOT, rel);
     if (!exists(src)) continue;
-    if (rel === 'assets/ar-viewer.js') {
+    if (rel === 'assets/ar-viewer.js' || rel === 'assets/ar-pose-stabilizer-surface.js') {
       let code = fs.readFileSync(src, 'utf8');
-      for (const name of ['ar-pose-stabilizer.js', 'ar-pose-stabilizer-locked.js']) {
-        code = code.replace(`'./${name}'`, `'./${name}?v=${hashFile(path.join(ROOT, 'assets', name))}'`);
+      for (const name of ['ar-pose-stabilizer.js', 'ar-pose-stabilizer-locked.js', 'ar-pose-stabilizer-surface.js']) {
+        code = code.replace(`'./${name}'`, `'./${name}?v=${moduleVersion(name)}'`);
       }
       fs.writeFileSync(path.join(publicDir, rel), code);
     } else copyFile(src, path.join(publicDir, rel));
@@ -579,6 +587,7 @@ function writePages() {
     if (process.env.PREVIEW === '1') {
       pages[`ar-test/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true });
       pages[`ar-locked-test/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true, lockedPosePreview: true });
+      pages[`ar-surface-test/${it.id}/index.html`] = arPage(it, { stabilizationPreview: true, surfacePosePreview: true });
     }
     pages[`c/${it.id}/index.html`] = cardPage(it);
   }
@@ -592,6 +601,10 @@ function writePages() {
 <body>${topbar(1)}<main class="wrap section"><h1>Проверка привязки к плакату</h1>
 <p>Выберите плакат, разрешите доступ к камере и наведите на него телефон. Медленно переместите и поверните телефон, не убирая плакат из кадра.</p>
 <ul>${links}</ul><p>Это пробная версия. Основные QR-коды пока не менялись.</p></main>${footer(1)}</body></html>`;
+    pages['ar-surface-test/index.html'] = `${head({ depth: 1, title: 'Проверка видео на плоскости плаката' })}
+<body>${topbar(1)}<main class="wrap section"><h1>Видео на плоскости плаката — проба</h1>
+<p>Выберите нужный плакат, разрешите камеру и наведите на него телефон. Медленно подвигайте телефоном, не убирая плакат из кадра.</p>
+<ul>${links}</ul><p>Это новая проба. Основные QR-коды пока не изменены.</p></main>${footer(1)}</body></html>`;
   }
   for (const [rel, html] of Object.entries(pages)) {
     const file = path.join(publicDir, rel);
