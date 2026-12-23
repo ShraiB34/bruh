@@ -15,10 +15,13 @@ const { items, baseUrl } = readConfig();
 const output = path.join(ROOT, 'public');
 const data = JSON.parse(fs.readFileSync(path.join(output, 'data.json'), 'utf8'));
 const viewer = fs.readFileSync(path.join(output, 'assets/ar-viewer.js'), 'utf8');
-for (const name of ['ar-pose-stabilizer.js', 'ar-pose-stabilizer-locked.js']) {
-  const version = crypto.createHash('sha1').update(fs.readFileSync(path.join(output, 'assets', name))).digest('hex').slice(0, 10);
+const versionFor = (file) => crypto.createHash('sha1').update(fs.readFileSync(path.join(ROOT, 'assets', file))).digest('hex').slice(0, 10);
+for (const name of ['ar-pose-stabilizer.js', 'ar-pose-stabilizer-locked.js', 'ar-pose-stabilizer-surface.js']) {
+  const version = versionFor(name) + (name === 'ar-pose-stabilizer-surface.js' ? `-${versionFor('ar-pose-stabilizer-locked.js')}` : '');
   assert.ok(viewer.includes(`'./${name}?v=${version}'`), `${name}: браузер может загрузить старый модуль`);
 }
+const surfaceModule = fs.readFileSync(path.join(output, 'assets/ar-pose-stabilizer-surface.js'), 'utf8');
+assert.ok(surfaceModule.includes(`'./ar-pose-stabilizer-locked.js?v=${versionFor('ar-pose-stabilizer-locked.js')}'`), 'зависимость пробной стабилизации не версионирована');
 const htmlFor = (dir, id) => fs.readFileSync(path.join(output, dir, id, 'index.html'), 'utf8');
 const configFor = (html) => {
   const match = html.match(/<script type="application\/json" id="ar-config">(.*?)<\/script>/s);
@@ -37,6 +40,7 @@ for (const item of items) {
   assert.equal(fs.readFileSync(path.join(output, 'qr', `${item.id}.svg`), 'utf8'), qrSvg(published.url, { size: 1024 }), `${item.id}: QR ведёт на другой адрес`);
   assert.equal(config.stabilizationPreview, true, `${item.id}: стабилизация не включена`);
   assert.equal(config.lockedPosePreview, undefined, `${item.id}: пробный вариант включён на основном QR`);
+  assert.equal(config.surfacePosePreview, undefined, `${item.id}: экспериментальная плоскость включена на основном QR`);
   assert.equal(config.presentation, 'flat', `${item.id}: видео не плоское`);
   assert.equal(config.audio, item.audio, `${item.id}: настройка звука изменилась`);
   assert.equal(config.muted, !item.audio, `${item.id}: неверный звук при старте`);
@@ -60,6 +64,11 @@ for (const item of items) {
   if (fs.existsSync(lockedPath)) {
     const locked = configFor(fs.readFileSync(lockedPath, 'utf8'));
     assert.deepEqual(locked, { ...config, lockedPosePreview: true }, `${item.id}: экспериментальная версия изменила другие настройки`);
+  }
+  const surfacePath = path.join(output, 'ar-surface-test', item.id, 'index.html');
+  if (fs.existsSync(surfacePath)) {
+    const surface = configFor(fs.readFileSync(surfacePath, 'utf8'));
+    assert.deepEqual(surface, { ...config, lockedPosePreview: true, surfacePosePreview: true, filterBeta: 200, fit: 'contain' }, `${item.id}: в экспериментальной версии изменены другие настройки`);
   }
   console.log(`  ✔ ${item.id}: AR, QR, метка, видео и настройки совпадают`);
 }
