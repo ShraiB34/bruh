@@ -41,6 +41,7 @@ for (const item of items) {
   assert.equal(config.stabilizationPreview, true, `${item.id}: стабилизация не включена`);
   assert.equal(config.lockedPosePreview, undefined, `${item.id}: пробный вариант включён на основном QR`);
   assert.equal(config.surfacePosePreview, undefined, `${item.id}: экспериментальная плоскость включена на основном QR`);
+  assert.equal(config.surfaceFillPreview, undefined, `${item.id}: пробное заполнение включено на основном QR`);
   assert.equal(config.presentation, 'flat', `${item.id}: видео не плоское`);
   assert.equal(config.audio, item.audio, `${item.id}: настройка звука изменилась`);
   assert.equal(config.muted, !item.audio, `${item.id}: неверный звук при старте`);
@@ -69,6 +70,11 @@ for (const item of items) {
   if (fs.existsSync(surfacePath)) {
     const surface = configFor(fs.readFileSync(surfacePath, 'utf8'));
     assert.deepEqual(surface, { ...config, lockedPosePreview: true, surfacePosePreview: true, filterBeta: 200, fit: 'contain' }, `${item.id}: в экспериментальной версии изменены другие настройки`);
+  }
+  const fullPath = path.join(output, 'ar-full-poster-test', item.id, 'index.html');
+  if (fs.existsSync(fullPath)) {
+    const full = configFor(fs.readFileSync(fullPath, 'utf8'));
+    assert.deepEqual(full, { ...config, lockedPosePreview: true, surfacePosePreview: true, surfaceFillPreview: true, filterBeta: 200, fit: 'contain' }, `${item.id}: в пробе заполнения изменены другие настройки`);
   }
   console.log(`  ✔ ${item.id}: AR, QR, метка, видео и настройки совпадают`);
 }
